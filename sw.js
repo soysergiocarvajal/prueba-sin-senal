@@ -1,9 +1,11 @@
 // Guarda la página en el celular para que abra sin señal.
-const VERSION = "prueba-sin-senal-v1";
+const VERSION = "prueba-sin-senal-v2";
 const ARCHIVOS = ["./", "index.html", "app.js", "manifest.webmanifest", "icono-192.png", "icono-512.png"];
 
 self.addEventListener("install", (evento) => {
-  evento.waitUntil(caches.open(VERSION).then((c) => c.addAll(ARCHIVOS)).then(() => self.skipWaiting()));
+  // "reload": pide los archivos al servidor, no la copia vieja del navegador
+  const pedidos = ARCHIVOS.map((a) => new Request(a, { cache: "reload" }));
+  evento.waitUntil(caches.open(VERSION).then((c) => c.addAll(pedidos)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (evento) => {

@@ -77,7 +77,8 @@ async function refrescar() {
       li.appendChild(img);
     }
     const texto = document.createElement("span");
-    const precision = p.precision == null ? "sin GPS" : `±${Math.round(p.precision)} m`;
+    let precision = p.precision == null ? "sin GPS" : `±${Math.round(p.precision)} m`;
+    if (p.precision_primera != null) precision += ` (1.ª ±${Math.round(p.precision_primera)} m, ${p.segundos_gps} s)`;
     const coords = p.lat == null ? "—" : `${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}`;
     texto.innerHTML = `${new Date(p.tomado_en).toLocaleTimeString("es-CO")} · ${coords} · ${precision}` +
       `${p.foto ? ` · foto ${Math.round(p.foto.size / 1024)} KB` : ""}` +
@@ -116,29 +117,81 @@ async function pintarAlmacenamiento() {
 }
 
 // ---------- GPS ----------
-function leerGps() {
-  return new Promise((ok, mal) => {
-    if (!navigator.geolocation) return mal(new Error("Este navegador no tiene GPS"));
-    navigator.geolocation.getCurrentPosition(ok, mal, { enableHighAccuracy: true, timeout: 25000, maximumAge: 0 });
-  });
+// El GPS mejora si se le da tiempo: se escucha hasta ESPERA_GPS_S segundos y se guarda
+// la mejor lectura. El mismo botón permite cortar antes («Usar esta lectura»).
+const ESPERA_GPS_S = 15;
+let busqueda = null; // lectura en curso
+
+function alLeerGps() {
+  if (busqueda) return terminarBusqueda(); // segundo toque: usar la mejor que haya
+  if (!navigator.geolocation) {
+    $("gps").textContent = "Este navegador no tiene GPS";
+    return;
+  }
+  lectura = null;
+  $("btnGuardar").disabled = true;
+  $("btnGps").textContent = "Buscando… (toca para cancelar)";
+  $("gps").textContent = "Buscando señal de GPS…";
+  busqueda = { inicio: Date.now(), primera: null, mejor: null, ultima: null };
+  busqueda.vigilancia = navigator.geolocation.watchPosition(alRecibirPosicion, alFallarGps,
+    { enableHighAccuracy: true, timeout: 25000, maximumAge: 0 });
+  busqueda.reloj = setInterval(pintarBusqueda, 1000);
 }
 
-async function alLeerGps() {
-  $("btnGps").disabled = true;
-  $("gps").textContent = "Buscando señal de GPS…";
-  try {
-    const pos = await leerGps();
-    lectura = { lat: pos.coords.latitude, lon: pos.coords.longitude, precision: pos.coords.accuracy };
-    $("gps").innerHTML = `<b>${lectura.lat.toFixed(6)}, ${lectura.lon.toFixed(6)}</b><br>Precisión: ±${Math.round(lectura.precision)} m`;
-    $("btnGuardar").disabled = false;
-    registrar(`GPS leído ±${Math.round(lectura.precision)} m`);
-  } catch (error) {
-    lectura = null;
-    $("btnGuardar").disabled = true;
-    $("gps").textContent = "No se pudo leer el GPS: " + error.message;
-    registrar("GPS falló: " + error.message);
+function alRecibirPosicion(pos) {
+  if (!busqueda) return;
+  const nueva = { lat: pos.coords.latitude, lon: pos.coords.longitude, precision: pos.coords.accuracy };
+  if (!busqueda.primera) {
+    busqueda.primera = nueva;
+    $("btnGps").textContent = "Usar esta lectura";
   }
-  $("btnGps").disabled = false;
+  if (!busqueda.mejor || nueva.precision < busqueda.mejor.precision) busqueda.mejor = nueva;
+  busqueda.ultima = nueva;
+  pintarBusqueda();
+}
+
+function pintarBusqueda() {
+  if (!busqueda) return;
+  const segundos = Math.round((Date.now() - busqueda.inicio) / 1000);
+  if (busqueda.mejor) {
+    $("gps").innerHTML = `Mejor hasta ahora: <b>±${Math.round(busqueda.mejor.precision)} m</b><br>` +
+      `Última: ±${Math.round(busqueda.ultima.precision)} m · ${segundos} de ${ESPERA_GPS_S} s`;
+    if (segundos >= ESPERA_GPS_S) terminarBusqueda();
+  } else {
+    $("gps").textContent = `Buscando señal de GPS… ${segundos} s`;
+  }
+}
+
+function cerrarBusqueda() {
+  navigator.geolocation.clearWatch(busqueda.vigilancia);
+  clearInterval(busqueda.reloj);
+  const hecha = busqueda;
+  busqueda = null;
+  $("btnGps").textContent = "Leer GPS";
+  return hecha;
+}
+
+function terminarBusqueda() {
+  const hecha = cerrarBusqueda();
+  if (!hecha.mejor) {
+    $("gps").textContent = "Lectura cancelada. Toca «Leer GPS» de nuevo.";
+    return;
+  }
+  const segundos = Math.round((Date.now() - hecha.inicio) / 1000);
+  lectura = { ...hecha.mejor, primera: hecha.primera.precision, segundos };
+  $("gps").innerHTML = `<b>${lectura.lat.toFixed(6)}, ${lectura.lon.toFixed(6)}</b><br>` +
+    `Precisión: ±${Math.round(lectura.precision)} m (la primera fue ±${Math.round(lectura.primera)} m, ${segundos} s)`;
+  $("btnGuardar").disabled = false;
+  registrar(`GPS: primera ±${Math.round(lectura.primera)} m, mejor ±${Math.round(lectura.precision)} m, ${segundos} s`);
+}
+
+function alFallarGps(error) {
+  if (!busqueda) return;
+  // si ya hay alguna lectura, un fallo posterior no la borra
+  if (busqueda.mejor) return;
+  cerrarBusqueda();
+  $("gps").textContent = "No se pudo leer el GPS: " + error.message;
+  registrar("GPS falló: " + error.message);
 }
 
 // ---------- Guardar ----------
@@ -158,6 +211,8 @@ async function guardar(conGps) {
     lat: conGps ? lectura.lat : null,
     lon: conGps ? lectura.lon : null,
     precision: conGps ? lectura.precision : null,
+    precision_primera: conGps ? lectura.primera : null,
+    segundos_gps: conGps ? lectura.segundos : null,
     nota: $("nota").value.trim(),
     foto,
     estado: "pendiente",
@@ -213,6 +268,7 @@ async function enviarPendientes() {
     for (const p of pendientes) {
       const cuerpo = {
         id: p.id, tomado_en: p.tomado_en, lat: p.lat, lon: p.lon, precision_m: p.precision, nota: p.nota,
+        precision_primera_m: p.precision_primera ?? null, segundos_gps: p.segundos_gps ?? null,
         foto_base64: p.foto ? await blobABase64(p.foto) : null,
       };
       const respuesta = await fetch(`${url.replace(/\/$/, "")}/rest/v1/${TABLA}`, {
@@ -286,7 +342,7 @@ async function iniciar() {
   pintarConexion();
   await refrescar();
   await pintarAlmacenamiento();
-  registrar("Página lista");
+  registrar("Página lista (versión 2: espera el mejor GPS)");
   if (navigator.onLine) enviarPendientes();
 
   if ("serviceWorker" in navigator) {
