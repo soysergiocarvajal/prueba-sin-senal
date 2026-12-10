@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1f4e79">
+<title>Prueba sin señal</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icono-192.png">
+<style>
+  :root { --azul:#1f4e79; --verde:#2e7d32; --rojo:#c62828; --gris:#f2f4f7; --texto:#1b1f24; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, sans-serif; color:var(--texto); background:#fff; }
+  header { background:var(--azul); color:#fff; padding:12px 16px; }
+  header h1 { margin:0; font-size:18px; }
+  main { padding:12px 16px 40px; max-width:640px; margin:0 auto; }
+  .estado { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:12px 0; }
+  .caja { background:var(--gris); border-radius:10px; padding:10px; font-size:14px; }
+  .caja b { display:block; font-size:20px; }
+  .ok { color:var(--verde); } .mal { color:var(--rojo); }
+  button { font-size:17px; padding:14px; border:0; border-radius:10px; background:var(--azul); color:#fff; width:100%; margin:6px 0; }
+  button.sec { background:#e3e8ee; color:var(--texto); }
+  button:disabled { opacity:.45; }
+  label { display:block; margin:10px 0 4px; font-size:14px; }
+  input[type=text], input[type=password] { width:100%; padding:10px; font-size:15px; border:1px solid #b8c0cc; border-radius:8px; }
+  .gps { background:#fff8e1; border-radius:10px; padding:10px; font-size:14px; margin:8px 0; min-height:44px; }
+  ul { list-style:none; padding:0; margin:8px 0; }
+  li { border-bottom:1px solid #e3e8ee; padding:8px 0; font-size:14px; }
+  .pend { color:var(--rojo); font-weight:600; } .env { color:var(--verde); font-weight:600; }
+  #registro { background:#101418; color:#b9f6ca; font:12px/1.4 ui-monospace, monospace; padding:10px; border-radius:10px; max-height:200px; overflow:auto; white-space:pre-wrap; }
+  details { margin:14px 0; }
+  summary { font-size:15px; padding:6px 0; }
+  img.mini { width:56px; height:56px; object-fit:cover; border-radius:6px; vertical-align:middle; margin-right:8px; }
+</style>
+</head>
+<body>
+<header><h1>Prueba sin señal (Survey App)</h1></header>
+<main>
+  <div class="estado">
+    <div class="caja">Conexión<b id="conexion">…</b></div>
+    <div class="caja">Pendientes de enviar<b id="pendientes">0</b></div>
+    <div class="caja">Guardado protegido<b id="persistente">…</b></div>
+    <div class="caja">Espacio usado<b id="espacio">…</b></div>
+  </div>
+
+  <h3>1. Capturar un punto</h3>
+  <button id="btnGps">Leer GPS</button>
+  <div class="gps" id="gps">Toca «Leer GPS». Espera a que la precisión baje de 10 m si puedes.</div>
+  <label for="foto">Foto (opcional)</label>
+  <input type="file" id="foto" accept="image/*" capture="environment">
+  <label for="nota">Nota (opcional)</label>
+  <input type="text" id="nota" placeholder="Ej.: poste frente a la farmacia">
+  <button id="btnGuardar" disabled>Guardar punto en el celular</button>
+  <button id="btnSinGps" class="sec">Guardar sin GPS (solo para probar en el computador)</button>
+
+  <h3>2. Enviar</h3>
+  <button id="btnEnviar">Enviar pendientes</button>
+  <details>
+    <summary>Conexión con Supabase (se llena después)</summary>
+    <label for="cfgUrl">URL del proyecto</label>
+    <input type="text" id="cfgUrl" placeholder="https://xxxx.supabase.co">
+    <label for="cfgKey">Clave pública (anon)</label>
+    <input type="password" id="cfgKey" placeholder="eyJ...">
+    <button id="btnCfg" class="sec">Guardar conexión</button>
+  </details>
+
+  <h3>3. Puntos guardados</h3>
+  <ul id="lista"></ul>
+  <button id="btnRespaldo" class="sec">Exportar respaldo (archivo)</button>
+  <button id="btnBorrar" class="sec">Borrar todo (empezar de nuevo)</button>
+
+  <h3>Registro</h3>
+  <div id="registro"></div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
