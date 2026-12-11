@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1f4e79">
+<title>Prueba del mapa</title>
+<style>
+  :root { --azul:#1f4e79; --gris:#e3e8ee; --texto:#1b1f24; }
+  * { box-sizing: border-box; }
+  html, body { height:100%; margin:0; font-family:system-ui, sans-serif; color:var(--texto); }
+  body { display:flex; flex-direction:column; height:100dvh; }
+  header { background:var(--azul); color:#fff; padding:10px 14px; font-size:17px; font-weight:600; }
+  .vistas { display:flex; gap:6px; padding:6px; }
+  button { font-size:15px; padding:11px; border:0; border-radius:10px; background:var(--azul); color:#fff; flex:1; }
+  button.sec { background:var(--gris); color:var(--texto); }
+  button.activa { background:var(--azul); color:#fff; }
+  #mapa { flex:1; min-height:200px; background:#f2f4f7; }
+  .panel { padding:8px; }
+  #aviso { background:#fff8e1; border-radius:10px; padding:9px; font-size:14px; margin-bottom:6px; max-height:22vh; overflow:auto; }
+  #aviso.malo { background:#fdecea; }
+  .fila { display:flex; gap:6px; margin-top:6px; }
+  #clave { padding:16px; }
+  #clave input { width:100%; padding:11px; font-size:15px; border:1px solid #b8c0cc; border-radius:8px; margin:8px 0; }
+  #clave button { width:100%; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header>Prueba del mapa (Survey App)</header>
+
+<div id="clave" hidden>
+  <p>Pega aquí tu clave de prueba de Google Maps. Queda guardada solo en este celular.</p>
+  <input type="password" id="cfgMapa" placeholder="Clave de Google Maps">
+  <button id="btnClave">Guardar clave y abrir el mapa</button>
+</div>
+
+<div id="pantalla" hidden style="display:flex;flex-direction:column;flex:1;min-height:0">
+  <div class="vistas">
+    <button class="sec activa" data-vista="roadmap">Mapa</button>
+    <button class="sec" data-vista="satellite">Satélite</button>
+    <button class="sec" data-vista="hybrid">Híbrida</button>
+  </div>
+  <div id="mapa"></div>
+  <div class="panel">
+    <div id="aviso">Cargando el mapa… Esta pantalla usa tu ubicación y Google Maps.</div>
+    <button id="btnSembrar" disabled style="width:100%">Sembrar punto</button>
+    <div class="fila">
+      <button id="btnRepetir" class="sec" hidden>Leer de nuevo</button>
+      <button id="btnBorrar" class="sec">Borrar puntos</button>
+      <button id="btnCambiar" class="sec">Cambiar clave</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const ESPERA_GPS_S = 15;   // máximo de espera
+const META_GPS_M = 4;      // al llegar a esta precisión se detiene
+const MALA_GPS_M = 10;     // desde aquí avisa
+const $ = (i) => document.getElementById(i);
+
+let mapa = null;
+let busqueda = null;
+const marcadores = [];     // { dato, marcador }
+
+const leerPuntos = () => JSON.parse(localStorage.getItem("puntosMapa") || "[]");
+const guardarPuntos = () => localStorage.setItem("puntosMapa", JSON.stringify(marcadores.map((m) => m.dato)));
+
+function avisar(texto, malo) {
+  $("aviso").textContent = texto;
+  $("aviso").classList.toggle("malo", !!malo);
+}
+
+// distancia en metros entre dos coordenadas
+function metros(a, b) {
+  const r = Math.PI / 180;
+  const x = (b.lng - a.lng) * r * Math.cos((a.lat + b.lat) * r / 2);
+  const y = (b.lat - a.lat) * r;
+  return Math.hypot(x, y) * 6371000;
+}
+
+function describir(dato) {
+  const movido = metros(dato.gps, dato);
+  return `Punto ${dato.numero}: ${dato.lat.toFixed(6)}, ${dato.lng.toFixed(6)} · GPS ±${Math.round(dato.precision)} m` +
+    (movido >= 0.5 ? ` · movido ${movido.toFixed(1)} m` : "");
+}
+
+// Pin arrastrable. Se usa el marcador nuevo de Google y, si falla, el clásico.
+function crearPin(posicion, numero, alSoltar) {
+  try {
+    const pin = new google.maps.marker.PinElement({ glyphText: String(numero) });
+    const m = new google.maps.marker.AdvancedMarkerElement({
+      map: mapa, position: posicion, content: pin.element || pin, gmpDraggable: true, title: "Punto " + numero,
+    });
+    m.addListener("dragend", () => {
+      const p = m.position;
+      alSoltar(typeof p.lat === "function" ? p.lat() : p.lat, typeof p.lng === "function" ? p.lng() : p.lng);
+    });
+    return { mover: (p) => { m.position = p; }, quitar: () => { m.map = null; } };
+  } catch (error) {
+    console.warn("Marcador nuevo no disponible, se usa el clásico:", error.message);
+    const m = new google.maps.Marker({
+      map: mapa, position: posicion, draggable: true, label: String(numero), title: "Punto " + numero,
+    });
+    m.addListener("dragend", () => alSoltar(m.getPosition().lat(), m.getPosition().lng()));
+    return { mover: (p) => m.setPosition(p), quitar: () => m.setMap(null) };
+  }
+}
+
+function ponerMarcador(dato) {
+  const marcador = crearPin({ lat: dato.lat, lng: dato.lng }, dato.numero, (lat, lng) => {
+    dato.lat = lat;
+    dato.lng = lng;
+    guardarPuntos();
+    avisar(describir(dato));
+  });
+  marcadores.push({ dato, marcador });
+}
+
+function iniciarMapa() {
+  const puntos = leerPuntos();
+  const ultimo = puntos[puntos.length - 1];
+  mapa = new google.maps.Map($("mapa"), {
+    center: ultimo ? { lat: ultimo.lat, lng: ultimo.lng } : { lat: 6.2054, lng: -75.5876 },
+    zoom: 19,
+    mapTypeId: "roadmap",
+    mapId: "DEMO_MAP_ID",
+    mapTypeControl: false,
+    streetViewControl: false,
+    gestureHandling: "greedy",
+    tilt: 0,
+  });
+  puntos.forEach(ponerMarcador);
+  $("btnSembrar").disabled = false;
+  avisar("Párate junto al elemento y toca «Sembrar punto». Luego puedes arrastrarlo.");
+}
+
+// ---------- GPS: sembrar el punto ----------
+function sembrar() {
+  if (busqueda) return terminar();
+  if (!navigator.geolocation) return avisar("Este navegador no tiene GPS", true);
+  $("btnRepetir").hidden = true;
+  $("btnSembrar").textContent = "Cancelar";
+  avisar("Quédate quieto. Buscando señal de GPS…");
+  busqueda = { inicio: Date.now(), mejor: null };
+  busqueda.vigilancia = navigator.geolocation.watchPosition(recibir, fallar,
+    { enableHighAccuracy: true, timeout: 25000, maximumAge: 0 });
+  busqueda.reloj = setInterval(pintar, 1000);
+}
+
+function recibir(pos) {
+  if (!busqueda) return;
+  const nueva = { lat: pos.coords.latitude, lng: pos.coords.longitude, precision: pos.coords.accuracy };
+  if (!busqueda.mejor || nueva.precision < busqueda.mejor.precision) busqueda.mejor = nueva;
+  $("btnSembrar").textContent = "Usar esta lectura";
+  mapa.panTo({ lat: busqueda.mejor.lat, lng: busqueda.mejor.lng });
+  pintar();
+}
+
+function pintar() {
+  if (!busqueda) return;
+  const segundos = Math.round((Date.now() - busqueda.inicio) / 1000);
+  if (!busqueda.mejor) return avisar(`Quédate quieto. Buscando señal de GPS… ${segundos} s`);
+  avisar(`Quédate quieto. Mejor lectura: ±${Math.round(busqueda.mejor.precision)} m · ${segundos} de ${ESPERA_GPS_S} s`);
+  if (busqueda.mejor.precision <= META_GPS_M || segundos >= ESPERA_GPS_S) terminar();
+}
+
+function cerrar() {
+  navigator.geolocation.clearWatch(busqueda.vigilancia);
+  clearInterval(busqueda.reloj);
+  const hecha = busqueda;
+  busqueda = null;
+  $("btnSembrar").textContent = "Sembrar punto";
+  return hecha;
+}
+
+let ultimoSembrado = null;
+
+function terminar() {
+  const hecha = cerrar();
+  if (!hecha.mejor) return avisar("Lectura cancelada.");
+  const m = hecha.mejor;
+  let punto;
+  if (hecha.repetir) {
+    // «Leer de nuevo»: cambia la posición del mismo punto, no crea otro
+    punto = hecha.repetir;
+    Object.assign(punto.dato, { lat: m.lat, lng: m.lng, precision: m.precision, gps: { lat: m.lat, lng: m.lng } });
+    punto.marcador.mover({ lat: m.lat, lng: m.lng });
+  } else {
+    const numero = marcadores.length ? marcadores[marcadores.length - 1].dato.numero + 1 : 1;
+    ponerMarcador({ numero, lat: m.lat, lng: m.lng, precision: m.precision, gps: { lat: m.lat, lng: m.lng } });
+    punto = marcadores[marcadores.length - 1];
+  }
+  ultimoSembrado = punto;
+  guardarPuntos();
+  const mala = m.precision > MALA_GPS_M;
+  $("btnRepetir").hidden = !mala;
+  avisar((mala ? "Precisión baja, puedes seguir o leer de nuevo. " : "Sembrado. ") + describir(punto.dato), mala);
+}
+
+function fallar(error) {
+  if (!busqueda || busqueda.mejor) return;
+  cerrar();
+  avisar("No se pudo leer el GPS: " + error.message, true);
+}
+
+// ---------- Clave y carga de Google Maps ----------
+function cargarGoogle(clave) {
+  $("clave").hidden = true;
+  $("pantalla").hidden = false;
+  window.gm_authFailure = () => avisar("Google rechazó la clave. Toca «Cambiar clave» y revisa que esté completa.", true);
+  window.iniciarMapa = iniciarMapa;
+  const s = document.createElement("script");
+  s.src = "https://maps.googleapis.com/maps/api/js?key=" + encodeURIComponent(clave) +
+    "&libraries=marker&v=weekly&language=es&region=CO&loading=async&callback=iniciarMapa";
+  s.onerror = () => avisar("No se pudo cargar Google Maps. Sin señal el mapa no abre.", true);
+  document.head.appendChild(s);
+}
+
+document.querySelectorAll("[data-vista]").forEach((boton) => {
+  boton.onclick = () => {
+    if (!mapa) return;
+    mapa.setMapTypeId(boton.dataset.vista);
+    document.querySelectorAll("[data-vista]").forEach((b) => b.classList.toggle("activa", b === boton));
+  };
+});
+$("btnSembrar").onclick = sembrar;
+$("btnRepetir").onclick = () => { sembrar(); if (busqueda) busqueda.repetir = ultimoSembrado; };
+$("btnBorrar").onclick = () => {
+  if (!confirm("¿Borrar los puntos de esta prueba del mapa? Los de la prueba sin señal no se tocan.")) return;
+  marcadores.splice(0).forEach((m) => m.marcador.quitar());
+  guardarPuntos();
+  $("btnRepetir").hidden = true;
+  avisar("Puntos del mapa borrados.");
+};
+$("btnClave").onclick = () => {
+  const clave = $("cfgMapa").value.trim();
+  if (!clave) return;
+  localStorage.setItem("cfgMapa", clave);
+  cargarGoogle(clave);
+};
+$("btnCambiar").onclick = () => { localStorage.removeItem("cfgMapa"); location.reload(); };
+
+const guardada = localStorage.getItem("cfgMapa");
+if (guardada) cargarGoogle(guardada);
+else $("clave").hidden = false;
+</script>
+</body>
+</html>
