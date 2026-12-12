@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1f2733">
+<title>Prueba del mapa 2</title>
+<style>
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; font-family:system-ui, sans-serif; color:#1b1f24; }
+  body { display:flex; flex-direction:column; height:100dvh; }
+  [hidden] { display:none !important; }
+  button { font-size:14px; padding:11px 6px; border:0; border-radius:10px; background:#1f4e79; color:#fff; flex:1; }
+  button.sec { background:#e3e8ee; color:#1b1f24; }
+  button.activa { background:#1f4e79; color:#fff; }
+  button:disabled { opacity:.45; }
+  .fila { display:flex; gap:5px; margin-top:5px; }
+  #vistas { padding:0 5px 5px; }
+  #zona { position:relative; flex:1; min-height:200px; }
+  #mapa { position:absolute; inset:0; background:#1f2733; }
+  #mira { position:absolute; left:50%; top:50%; width:44px; height:44px; margin:-22px 0 0 -22px; pointer-events:none; }
+  #dato { position:absolute; left:6px; top:6px; background:rgba(0,0,0,.65); color:#fff; font-size:12px; padding:4px 8px; border-radius:8px; pointer-events:none; }
+  .panel { padding:0 5px 6px; }
+  #aviso { background:#fff8e1; border-radius:10px; padding:8px; font-size:13px; margin-top:5px; max-height:16vh; overflow:auto; }
+  #aviso.malo { background:#fdecea; }
+  #clave { padding:16px; }
+  #clave input { width:100%; padding:11px; font-size:15px; border:1px solid #b8c0cc; border-radius:8px; margin:8px 0; }
+  #clave button { width:100%; }
+  #pantalla { display:flex; flex-direction:column; flex:1; min-height:0; }
+</style>
+</head>
+<body>
+
+<div id="clave" hidden>
+  <p>Pega aquí tu clave de prueba de Google Maps. Queda guardada solo en este celular.</p>
+  <input type="password" id="cfgMapa" placeholder="Clave de Google Maps">
+  <button id="btnClave">Guardar clave y abrir el mapa</button>
+</div>
+
+<div id="pantalla" hidden>
+  <div id="vistas" class="fila">
+    <button class="sec" data-vista="azul">Azul</button>
+    <button class="sec" data-vista="gris">Gris</button>
+    <button class="sec" data-vista="claro">Gris claro</button>
+    <button class="sec" data-vista="hibrida">Híbrida</button>
+  </div>
+  <div id="zona">
+    <div id="mapa"></div>
+    <svg id="mira" viewBox="0 0 44 44">
+      <g fill="none" stroke="#000" stroke-width="4"><circle cx="22" cy="22" r="13"/><path d="M22 0V16M22 28V44M0 22H16M28 22H44"/></g>
+      <g fill="none" stroke="#ffeb3b" stroke-width="1.6"><circle cx="22" cy="22" r="13"/><path d="M22 0V16M22 28V44M0 22H16M28 22H44"/></g>
+      <circle cx="22" cy="22" r="1.6" fill="#ffeb3b"/>
+    </svg>
+    <div id="dato"></div>
+  </div>
+  <div class="panel">
+    <div id="aviso">Cargando el mapa… Esta pantalla usa tu ubicación y Google Maps.</div>
+
+    <div id="modoVer">
+      <div class="fila">
+        <button id="btnPoste" disabled>Sembrar poste</button>
+        <button id="btnCamara" disabled>Sembrar cámara</button>
+        <button id="btnLinea" disabled>Trazar línea</button>
+      </div>
+      <div class="fila">
+        <button id="btnBorrar" class="sec">Borrar todo</button>
+        <button id="btnCambiar" class="sec">Cambiar clave</button>
+      </div>
+    </div>
+
+    <div id="modoSembrar" class="fila" hidden>
+      <button id="btnNo" class="sec">Cancelar</button>
+      <button id="btnRepetir" class="sec">Leer de nuevo</button>
+      <button id="btnOk">OK, sembrar aquí</button>
+    </div>
+
+    <div id="modoLinea" class="fila" hidden>
+      <button id="btnSalir" class="sec">Cancelar</button>
+      <button id="btnQuitar" class="sec">Quitar</button>
+      <button id="btnMas">+ Punto</button>
+      <button id="btnGuardar">Guardar línea</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const ESPERA_GPS_S = 15;   // máximo de espera del GPS
+const META_GPS_M = 4;      // al llegar a esta precisión se detiene
+const MALA_GPS_M = 10;     // desde aquí avisa
+const IMAN_PX = 30;        // radio del imán, en puntos de pantalla
+const $ = (i) => document.getElementById(i);
+
+// Símbolos provisionales: planos, con el centro marcado
+const TIPOS = {
+  poste:  { letra: "P", nombre: "Poste",  forma: '<circle cx="14" cy="14" r="8" fill="#8d5524"' },
+  camara: { letra: "C", nombre: "Cámara", forma: '<rect x="6" y="6" width="16" height="16" fill="#00897b"' },
+};
+
+// ---------- Estilos del mapa ----------
+function estilo(fondo, predio, via, borde, texto, halo, agua, verde) {
+  const s = (featureType, elementType, color) => ({ featureType, elementType, stylers: [{ color }] });
+  return [
+    s("all", "geometry", fondo),
+    s("all", "labels.text.fill", texto),
+    s("all", "labels.text.stroke", halo),
+    s("landscape.man_made", "geometry.fill", predio),
+    s("landscape.man_made", "geometry.stroke", borde),
+    s("road", "geometry.fill", via),
+    s("road", "geometry.stroke", borde),
+    s("water", "geometry", agua),
+    s("poi.park", "geometry", verde),
+  ];
+}
+const VISTAS = {
+  azul:  { tipo: "roadmap", estilo: estilo("#1d2a44", "#2b3a67", "#3f5670", "#141d30", "#dfe7f2", "#141d30", "#12203a", "#1f3a45") },
+  gris:  { tipo: "roadmap", estilo: estilo("#2b2e33", "#3d4148", "#5a5f67", "#1f2125", "#e6e6e6", "#1f2125", "#1c2630", "#2f3a33") },
+  claro: { tipo: "roadmap", estilo: estilo("#e4e5e7", "#cfd1d5", "#ffffff", "#aeb1b7", "#3c4043", "#ffffff", "#b8c6d1", "#d3ddd3") },
+  hibrida: { tipo: "hybrid", estilo: [] },
+};
+
+let mapa = null;
+let modo = "ver";
+let datos = JSON.parse(localStorage.getItem("mapa2Datos") || '{"elementos":[],"lineas":[]}');
+const pines = new Map();   // id del elemento -> marcador
+let lineasDibujadas = [];
+let trazo = [];            // vértices de la línea en curso
+let trazoDibujo, guia;
+let imanado = null;        // elemento atrapado por el imán
+let siembra = null;        // { tipo, gps, vigilancia, reloj, inicio, manual }
+
+const guardar = () => localStorage.setItem("mapa2Datos", JSON.stringify(datos));
+const nombre = (e) => TIPOS[e.tipo].letra + e.numero;
+
+function avisar(texto, malo) {
+  $("aviso").textContent = texto;
+  $("aviso").classList.toggle("malo", !!malo);
+}
+
+function metros(a, b) {
+  const r = Math.PI / 180;
+  const x = (b.lng - a.lng) * r * Math.cos((a.lat + b.lat) * r / 2);
+  const y = (b.lat - a.lat) * r;
+  return Math.hypot(x, y) * 6371000;
+}
+const largo = (puntos) => puntos.slice(1).reduce((t, p, i) => t + metros(puntos[i], p), 0);
+const centro = () => { const c = mapa.getCenter(); return { lat: c.lat(), lng: c.lng() }; };
+const metrosPorPunto = (lat) => 156543.03392 * Math.cos(lat * Math.PI / 180) / Math.pow(2, mapa.getZoom());
+
+// ---------- Dibujo ----------
+function icono(tipo, resaltado) {
+  const lado = resaltado ? 46 : 28;
+  const aro = resaltado ? '<circle cx="14" cy="14" r="13" fill="none" stroke="#ffeb3b" stroke-width="2"/>' : "";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${lado}" height="${lado}" viewBox="0 0 28 28">${aro}` +
+    `${TIPOS[tipo].forma} stroke="#fff" stroke-width="2"/><circle cx="14" cy="14" r="2" fill="#fff"/></svg>`;
+  return {
+    url: "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(svg),
+    scaledSize: new google.maps.Size(lado, lado),
+    anchor: new google.maps.Point(lado / 2, lado / 2),   // el centro del símbolo es la coordenada
+    labelOrigin: new google.maps.Point(lado / 2, lado + 6),
+  };
+}
+
+function dibujarElemento(e) {
+  pines.set(e.id, new google.maps.Marker({
+    map: mapa, position: { lat: e.lat, lng: e.lng }, icon: icono(e.tipo), clickable: true, title: nombre(e),
+    label: { text: nombre(e), color: "#ffffff", fontSize: "11px", fontWeight: "700", className: "rotulo" },
+  }));
+  pines.get(e.id).addListener("click", () => {
+    if (modo !== "ver") return mapa.panTo({ lat: e.lat, lng: e.lng });
+    const corregido = e.gps ? ` · corregido ${metros(e.gps, e).toFixed(1)} m desde el GPS (±${Math.round(e.gps.precision)} m)` : " · sin GPS";
+    avisar(`${TIPOS[e.tipo].nombre} ${nombre(e)}: ${e.lat.toFixed(6)}, ${e.lng.toFixed(6)}${corregido}`);
+  });
+}
+
+function dibujarLinea(l) {
+  const linea = new google.maps.Polyline({ map: mapa, path: l.puntos, strokeColor: "#ffca28", strokeWeight: 3 });
+  linea.addListener("click", () => { if (modo === "ver") avisar(`Línea de ${largo(l.puntos).toFixed(1)} m`); });
+  lineasDibujadas.push(linea);
+}
+
+function mostrarModo(nuevo) {
+  modo = nuevo;
+  $("modoVer").hidden = modo !== "ver";
+  $("modoSembrar").hidden = modo !== "sembrar";
+  $("modoLinea").hidden = modo !== "linea";
+}
+
+function pintarDato() {
+  if (!mapa || !mapa.getCenter()) return;
+  const c = centro();
+  $("dato").textContent = `${c.lat.toFixed(6)}, ${c.lng.toFixed(6)} · zoom ${Math.round(mapa.getZoom() * 10) / 10}`;
+}
+
+// ---------- Sembrar: el GPS acerca el mapa, el técnico afina con la mira ----------
+function iniciarSiembra(tipo) {
+  mostrarModo("sembrar");
+  siembra = { tipo, gps: null, manual: false };
+  if (mapa.getZoom() < 20) mapa.setZoom(20);
+  leerGps();
+}
+
+function leerGps() {
+  detenerGps();
+  siembra.gps = null;
+  siembra.manual = false;
+  if (!navigator.geolocation) return avisar("Sin GPS: mueve el mapa hasta el sitio y toca OK.", true);
+  siembra.inicio = Date.now();
+  avisar("Quédate quieto. Buscando señal de GPS…");
+  siembra.vigilancia = navigator.geolocation.watchPosition(recibir, fallar,
+    { enableHighAccuracy: true, timeout: 25000, maximumAge: 0 });
+  siembra.reloj = setInterval(pintarGps, 1000);
+}
+
+function recibir(pos) {
+  if (!siembra || siembra.vigilancia == null) return;
+  const nueva = { lat: pos.coords.latitude, lng: pos.coords.longitude, precision: pos.coords.accuracy };
+  if (!siembra.gps || nueva.precision < siembra.gps.precision) {
+    siembra.gps = nueva;
+    // si el técnico ya movió el mapa, el GPS no se lo quita
+    if (!siembra.manual) mapa.panTo({ lat: nueva.lat, lng: nueva.lng });
+  }
+  pintarGps();
+}
+
+function pintarGps() {
+  if (!siembra || siembra.vigilancia == null) return;
+  const segundos = Math.round((Date.now() - siembra.inicio) / 1000);
+  const g = siembra.gps;
+  if (!g) return avisar(`Buscando señal de GPS… ${segundos} s. Puedes mover el mapa y tocar OK.`);
+  if (g.precision <= META_GPS_M || segundos >= ESPERA_GPS_S) {
+    detenerGps();
+    const mala = g.precision > MALA_GPS_M;
+    return avisar((mala ? `Precisión baja (±${Math.round(g.precision)} m). ` : `GPS ±${Math.round(g.precision)} m. `) +
+      "Mueve el mapa hasta poner la mira en el sitio exacto y toca OK.", mala);
+  }
+  avisar(`Quédate quieto. GPS ±${Math.round(g.precision)} m · ${segundos} de ${ESPERA_GPS_S} s`);
+}
+
+function detenerGps() {
+  if (!siembra || siembra.vigilancia == null) return;
+  navigator.geolocation.clearWatch(siembra.vigilancia);
+  clearInterval(siembra.reloj);
+  siembra.vigilancia = null;
+}
+
+function fallar(error) {
+  if (!siembra || siembra.gps) return;
+  detenerGps();
+  avisar("No se pudo leer el GPS (" + error.message + "). Mueve el mapa y toca OK.", true);
+}
+
+function confirmarSiembra() {
+  detenerGps();
+  const tipo = siembra.tipo;
+  const numero = datos.elementos.filter((e) => e.tipo === tipo).reduce((m, e) => Math.max(m, e.numero), 0) + 1;
+  const c = centro();
+  const e = { id: tipo + numero + "-" + Date.now(), tipo, numero, lat: c.lat, lng: c.lng, gps: siembra.gps };
+  datos.elementos.push(e);
+  guardar();
+  dibujarElemento(e);
+  siembra = null;
+  mostrarModo("ver");
+  avisar(`${TIPOS[tipo].nombre} ${nombre(e)} sembrado` +
+    (e.gps ? ` · corregido ${metros(e.gps, e).toFixed(1)} m desde el GPS` : " sin GPS"));
+}
+
+// ---------- Líneas con imán ----------
+function elementoCercano() {
+  const c = centro();
+  const limite = IMAN_PX * metrosPorPunto(c.lat);
+  let mejor = null, distancia = limite;
+  datos.elementos.forEach((e) => {
+    const d = metros(c, e);
+    if (d <= distancia) { mejor = e; distancia = d; }
+  });
+  return mejor;
+}
+
+function atrapar() {
+  const cercano = modo === "linea" ? elementoCercano() : null;
+  if (cercano?.id === imanado?.id) return;
+  if (imanado) pines.get(imanado.id)?.setIcon(icono(imanado.tipo));
+  imanado = cercano;
+  if (imanado) pines.get(imanado.id).setIcon(icono(imanado.tipo, true));
+}
+
+const extremo = () => imanado ? { lat: imanado.lat, lng: imanado.lng, el: imanado.id } : { ...centro(), el: null };
+
+function pintarTrazo() {
+  if (modo !== "linea") return;
+  atrapar();
+  trazoDibujo.setPath(trazo);
+  guia.setPath(trazo.length ? [trazo[trazo.length - 1], extremo()] : []);
+  const total = largo(trazo.length ? [...trazo, extremo()] : []);
+  avisar((imanado ? `Imán: ${nombre(imanado)}. ` : "Lleva la mira a un elemento y toca «+ Punto». ") +
+    `Puntos: ${trazo.length} · Distancia: ${total.toFixed(1)} m`);
+  $("btnGuardar").disabled = trazo.length < 2;
+  $("btnQuitar").disabled = !trazo.length;
+}
+
+function agregarVertice() {
+  const nuevo = extremo();
+  const anterior = trazo[trazo.length - 1];
+  if (anterior && metros(anterior, nuevo) < 0.3) return avisar("Ese punto ya está en la línea. Mueve el mapa.");
+  trazo.push(nuevo);
+  pintarTrazo();
+}
+
+function cerrarTrazo() {
+  trazo = [];
+  trazoDibujo.setPath([]);
+  guia.setPath([]);
+  mostrarModo("ver");
+  atrapar();
+}
+
+// ---------- Mapa ----------
+function ponerVista(cual) {
+  const v = VISTAS[cual] || VISTAS.azul;
+  mapa.setMapTypeId(v.tipo);
+  mapa.setOptions({ styles: v.estilo });
+  // sobre fondo claro el rótulo va oscuro
+  document.getElementById("rotulos").textContent = cual === "claro"
+    ? ".rotulo{color:#111 !important;text-shadow:0 0 3px #fff,0 0 3px #fff}"
+    : ".rotulo{text-shadow:0 0 3px #000,0 0 3px #000}";
+  document.querySelectorAll("[data-vista]").forEach((b) => b.classList.toggle("activa", b.dataset.vista === cual));
+  localStorage.setItem("mapa2Vista", cual);
+}
+
+function iniciarMapa() {
+  const ultimo = datos.elementos[datos.elementos.length - 1];
+  mapa = new google.maps.Map($("mapa"), {
+    center: ultimo ? { lat: ultimo.lat, lng: ultimo.lng } : { lat: 6.2054, lng: -75.5876 },
+    zoom: 19,
+    maxZoom: 22,
+    isFractionalZoomEnabled: true,
+    disableDefaultUI: true,
+    clickableIcons: false,
+    gestureHandling: "greedy",
+    tilt: 0,
+  });
+  trazoDibujo = new google.maps.Polyline({ map: mapa, strokeColor: "#ffca28", strokeWeight: 3 });
+  guia = new google.maps.Polyline({
+    map: mapa, strokeOpacity: 0,
+    icons: [{ icon: { path: "M 0,-1 0,1", strokeColor: "#ffeb3b", strokeOpacity: 1, scale: 3 }, offset: "0", repeat: "14px" }],
+  });
+  ponerVista(localStorage.getItem("mapa2Vista") || "azul");
+  datos.elementos.forEach(dibujarElemento);
+  datos.lineas.forEach(dibujarLinea);
+  mapa.addListener("center_changed", () => { pintarDato(); pintarTrazo(); });
+  mapa.addListener("zoom_changed", () => { pintarDato(); pintarTrazo(); });
+  mapa.addListener("dragstart", () => { if (siembra) siembra.manual = true; });
+  // al soltar el mapa, el imán lo acomoda en el centro del elemento
+  mapa.addListener("idle", () => {
+    pintarDato();
+    if (modo !== "linea") return;
+    pintarTrazo();
+    if (imanado && metros(centro(), imanado) > 0.05) mapa.panTo({ lat: imanado.lat, lng: imanado.lng });
+  });
+  ["btnPoste", "btnCamara", "btnLinea"].forEach((b) => { $(b).disabled = false; });
+  pintarDato();
+  avisar("Siembra postes y cámaras, y luego únelos con «Trazar línea».");
+}
+
+// ---------- Botones ----------
+document.head.insertAdjacentHTML("beforeend", '<style id="rotulos"></style>');
+document.querySelectorAll("[data-vista]").forEach((b) => { b.onclick = () => mapa && ponerVista(b.dataset.vista); });
+$("btnPoste").onclick = () => iniciarSiembra("poste");
+$("btnCamara").onclick = () => iniciarSiembra("camara");
+$("btnOk").onclick = confirmarSiembra;
+$("btnRepetir").onclick = leerGps;
+$("btnNo").onclick = () => { detenerGps(); siembra = null; mostrarModo("ver"); avisar("Cancelado."); };
+$("btnLinea").onclick = () => { mostrarModo("linea"); trazo = []; pintarTrazo(); };
+$("btnMas").onclick = agregarVertice;
+$("btnQuitar").onclick = () => { trazo.pop(); pintarTrazo(); };
+$("btnSalir").onclick = () => { cerrarTrazo(); avisar("Línea cancelada."); };
+$("btnGuardar").onclick = () => {
+  const linea = { puntos: trazo.slice() };
+  datos.lineas.push(linea);
+  guardar();
+  dibujarLinea(linea);
+  cerrarTrazo();
+  avisar(`Línea guardada: ${largo(linea.puntos).toFixed(1)} m`);
+};
+$("btnBorrar").onclick = () => {
+  if (!confirm("¿Borrar los elementos y líneas de esta pantalla de prueba?")) return;
+  pines.forEach((p) => p.setMap(null));
+  pines.clear();
+  lineasDibujadas.forEach((l) => l.setMap(null));
+  lineasDibujadas = [];
+  datos = { elementos: [], lineas: [] };
+  guardar();
+  avisar("Borrado.");
+};
+
+function cargarGoogle(clave) {
+  $("clave").hidden = true;
+  $("pantalla").hidden = false;
+  window.gm_authFailure = () => avisar("Google rechazó la clave. Toca «Cambiar clave» y revisa que esté completa.", true);
+  window.iniciarMapa = iniciarMapa;
+  const s = document.createElement("script");
+  s.src = "https://maps.googleapis.com/maps/api/js?key=" + encodeURIComponent(clave) +
+    "&v=weekly&language=es&region=CO&loading=async&callback=iniciarMapa";
+  s.onerror = () => avisar("No se pudo cargar Google Maps. Sin señal el mapa no abre.", true);
+  document.head.appendChild(s);
+}
+$("btnClave").onclick = () => {
+  const clave = $("cfgMapa").value.trim();
+  if (!clave) return;
+  localStorage.setItem("cfgMapa", clave);
+  cargarGoogle(clave);
+};
+$("btnCambiar").onclick = () => { localStorage.removeItem("cfgMapa"); location.reload(); };
+
+const guardada = localStorage.getItem("cfgMapa");
+if (guardada) cargarGoogle(guardada);
+else $("clave").hidden = false;
+</script>
+</body>
+</html>
