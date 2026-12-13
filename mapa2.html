@@ -53,6 +53,29 @@
   #ficha ul { margin:6px 0; padding-left:18px; }
   #ficha .vecina { display:flex; align-items:center; gap:8px; width:100%; margin:4px 0; text-align:left; font-size:14px; }
   .vecina svg { flex:none; background:#2b2e33; border-radius:4px; }
+  #encuesta { position:fixed; inset:0; z-index:20; background:#f4f6f9; display:flex; flex-direction:column; }
+  #encuesta header { padding:10px 12px; background:#1f2733; color:#fff; font-weight:700; }
+  #encBody { flex:1; overflow:auto; padding:8px 12px 20px; }
+  #encuesta footer { display:flex; gap:8px; padding:8px 12px calc(8px + env(safe-area-inset-bottom)); background:#fff; box-shadow:0 -1px 6px rgba(0,0,0,.25); }
+  #encuesta footer button { flex:1; }
+  .campo { margin:10px 0; }
+  .campo label { display:block; font-size:13px; font-weight:600; margin-bottom:3px; }
+  .campo .tag { font-weight:400; color:#7a8594; font-size:11px; }
+  .campo input[type=text], .campo input[type=number], .campo textarea { width:100%; font-size:15px; padding:9px 8px; border:1px solid #b8c0cc; border-radius:8px; }
+  .campo.mal > label { color:#b71c1c; }
+  .campo.mal input, .campo.mal select, .campo.mal .opc { border-color:#b71c1c; }
+  .opc { display:flex; gap:6px; flex-wrap:wrap; }
+  .opc button { flex:1 1 auto; background:#e3e8ee; color:#1b1f24; border:2px solid transparent; padding:9px 10px; }
+  .opc button.on { background:#1f4e79; color:#fff; }
+  .opc button:disabled { opacity:.5; }
+  .pre { background:#e8f5e9; }
+  .sec-t { margin:18px 0 4px; font-size:12px; text-transform:uppercase; color:#5f6b7a; border-bottom:1px solid #d0d6de; }
+  .bloque { background:#fff8e1; border-radius:8px; padding:8px 10px; font-size:14px; margin:10px 0; }
+  .errores { background:#fdecea; border-radius:8px; padding:8px 10px; font-size:14px; margin:8px 0; }
+  .lista-prop button { display:block; width:100%; text-align:left; background:#fff; color:#1b1f24; border:1px solid #d0d6de; margin:2px 0; padding:8px; }
+  .resumen { font-size:13px; margin:6px 0; }
+  .resumen div { display:flex; justify-content:space-between; gap:8px; border-bottom:1px solid #eceff3; padding:2px 0; }
+  .resumen b { text-align:right; }
 </style>
 </head>
 <body>
@@ -91,6 +114,12 @@
   </div>
 
   <div id="ficha" hidden></div>
+
+  <div id="encuesta" hidden>
+    <header id="encTitulo"></header>
+    <div id="encBody"></div>
+    <footer><button class="sec" id="encCancelar">Cancelar</button><button id="encGuardar">Guardar encuesta</button></footer>
+  </div>
 
   <div id="menu" hidden>
     <button id="btnCerrar" class="sec">✕ Cerrar</button>
@@ -140,7 +169,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 9</div>
+    <div class="nota">Prototipo 10</div>
   </div>
 </div>
 
@@ -473,8 +502,10 @@ function enlazarConectadas() {
 
 function fichaElemento(e) {
   const corregido = e.gps ? `corregido ${metros(e.gps, e).toFixed(1)} m desde el GPS (±${Math.round(e.gps.precision)} m)` : "sin GPS";
-  fichaCon(`${TIPOS[e.tipo].nombre} ${nombre(e)}`, `<div class="nota">${e.lat.toFixed(6)}, ${e.lng.toFixed(6)} · ${corregido}</div>` + conectadas("el", e.id),
+  fichaCon(`${TIPOS[e.tipo].nombre} ${nombre(e)}`, `<div class="nota">${e.lat.toFixed(6)}, ${e.lng.toFixed(6)} · ${corregido}</div>` +
+    (e.tipo === "poste" ? resumenEncuesta(e) : '<div class="nota">Encuesta de este elemento: todavía no está en el prototipo.</div>') + conectadas("el", e.id),
     () => eliminarCosa(e, "el"));
+  if ($("fEncuesta")) $("fEncuesta").onclick = () => abrirEncuesta(e);
   enlazarConectadas();
 }
 
@@ -502,6 +533,196 @@ function fichaLinea(l) {
   };
 }
 
+// ---------- Encuesta del poste ----------
+const PROPIETARIOS = [
+  ["AFINIA", "Grupo EPM, Caribe"], ["EBSA", "Boyacá"], ["AIR-E", "Caribe, intervenida"], ["EDEQ", "Grupo EPM, Quindío"], ["CEDENAR", "Nariño"],
+  ["EEP", "Empresa de Energía de Pereira"], ["CELSIA", "Valle, Tolima, Caribe"], ["ELECTROHUILA", "Huila"], ["CENS", "Grupo EPM, Norte de Santander"],
+  ["EMCALI", "Cali"], ["CEO", "Compañía Energética del Cauca"], ["EMSA", "Electrificadora del Meta"], ["CHEC", "Grupo EPM, Caldas"],
+  ["ENEL COLOMBIA", "Bogotá y Cundinamarca"], ["DISPAC", "Chocó"], ["ENERAR", "Arauca"], ["EER", "Energía del Putumayo"], ["ENERCA", "Casanare"],
+  ["EPM", "Antioquia"], ["ESSA", "Grupo EPM, Santander"], ["ISA INTERCOLOMBIA", ""], ["ISAGÉN", ""], ["TRANSELCA", ""], ["CELSIA TRANSMISIÓN", ""],
+  ["AZTECA COMUNICACIONES", ""], ["ON NET FIBRA COLOMBIA", ""], ["CLARO", "Comcel, Telmex"], ["TIGO", "Tigo Une"], ["ETB", "Bogotá"], ["UFINET", ""],
+  ["INTERNEXA", ""], ["WOM", "Red Móvil"], ["METROTEL", "Barranquilla"], ["MOVISTAR", "Telefónica"], ["ATC COLOMBIA", "American Tower"],
+  ["PTI", "Phoenix Tower International"], ["ATP", "Andean Telecom Partners"], ["SBA COMMUNICATIONS", ""], ["BALCANES TOWERS", ""],
+  ["TOWERONE WIRELESS", ""], ["IHS TOWERS", ""], ["OTRO", ""], ["NO IDENTIFICADO", ""], ["PRIVADO", ""], ["COPROPIEDAD", ""],
+];
+const ESTRUCTURAS = { concreto: "Concreto", madera: "Madera", metalico: "Metálico", fibra: "Fibra de vidrio", doble: "Poste doble", alumbrado: "Alumbrado público (PT_AP)" };
+const CARGAS = { 8: [510, 750, 1050, 1350], 10: [510, 750, 1050, 1350], 12: [510, 750, 1050, 1350], 14: [750, 1050, 1350] };
+const SIGLA = { madera: "PM10_MAD", metalico: "PM10_MET", fibra: "PF10_FG" };
+
+const normal = (t) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+let enc = null;   // {id, f, errores}
+
+function bloqueDe(f) {
+  if (f.obra === "proyectado") return "PT_Proyectado";
+  const trf = f.trf === "Sí";
+  if (f.estructura === "concreto") {
+    if (trf) return "PC_TRF";
+    if (!f.altura || !f.carga) return null;
+    return (CARGAS[f.altura] || []).includes(+f.carga) ? `PC${f.altura}_${f.carga}kgf` : "NO_EXISTE";
+  }
+  if (f.estructura === "doble") return trf ? "PH_TRF" : "PH";
+  if (f.estructura === "alumbrado") return "PT_AP";
+  return f.estructura ? SIGLA[f.estructura] + (trf ? "_TRF" : "") : null;
+}
+
+// Valores que la app pone sola según el bloque; el técnico puede cambiarlos
+function precargar(f) {
+  const proy = f.obra === "proyectado", est = f.estructura, trf = f.trf === "Sí";
+  f.material = ""; f.altura = ""; f.carga = ""; f.maniobra = "No"; f.alumbrado = "";
+  if (proy) { Object.assign(f, { material: "Concreto", altura: "8", carga: "510", estado: "", ocupacion: "0", alumbrado: "No" }); return; }
+  if (f.ocupacion === "0" && !f.tocoOcupacion) f.ocupacion = "";
+  if (est === "concreto") { f.material = "Concreto"; f.maniobra = trf ? "Sí" : "No"; }
+  if (["madera", "metalico", "fibra"].includes(est)) {
+    Object.assign(f, { material: { madera: "Madera", metalico: "Metálico", fibra: "Fibra de vidrio" }[est], altura: "10", carga: "510", maniobra: trf ? "Sí" : "No" });
+  }
+  if (est === "doble") Object.assign(f, { material: "Concreto", altura: "10", carga: "750", maniobra: "Sí" });
+  if (est === "alumbrado") Object.assign(f, { material: "Concreto", altura: "8", carga: "510", alumbrado: "Sí", maniobra: "No" });
+}
+
+function nuevaEncuesta() {
+  return { obra: "", estructura: "", trf: "No", material: "", altura: "", carga: "", pacvi: "", pacviCodigo: "", propietario: "", propietarioOtro: "",
+    estado: "", alumbrado: "", tipoPoste: "", maniobra: "No", trfCodigo: "", trfCodigoValor: "", ocupacion: "", continuidad: "", finRed: "",
+    cruceta: "", crucetaTipo: "", bajante: "", activos: "", pasivos: "", empalmes: "", reservas: "", direccion: "", observaciones: "" };
+}
+
+function validarPoste(f) {
+  const mal = {};
+  const pide = (k, texto) => { if (!String(f[k] ?? "").trim()) mal[k] = texto || "Falta responder."; };
+  const proy = f.obra === "proyectado";
+  pide("obra"); pide("estructura");
+  if (f.estructura && !["alumbrado"].includes(f.estructura) && !proy) pide("trf");
+  if (bloqueDe(f) === "NO_EXISTE") mal.carga = "Esa altura y carga no existen en los bloques.";
+  ["material", "altura", "carga"].forEach((k) => pide(k));
+  pide("pacvi"); if (f.pacvi === "Código") pide("pacviCodigo", "Escribe el código del PACVI.");
+  pide("propietario"); if (f.propietario === "OTRO") pide("propietarioOtro", "Escribe el nombre del propietario.");
+  if (!proy) pide("estado");
+  pide("alumbrado"); pide("tipoPoste"); pide("maniobra");
+  if (f.maniobra === "Sí") { pide("trfCodigo"); if (f.trfCodigo === "Código") pide("trfCodigoValor", "Escribe el código del transformador."); }
+  pide("ocupacion");
+  pide("continuidad"); pide("finRed"); pide("cruceta"); if (f.cruceta === "Sí") pide("crucetaTipo");
+  pide("bajante");
+  ["activos", "pasivos", "empalmes", "reservas"].forEach((k) => pide(k));
+  return mal;
+}
+
+function abrirEncuesta(e) {
+  enc = { id: e.id, f: { ...nuevaEncuesta(), ...(e.encuesta || {}) }, mal: {}, buscar: "" };
+  cerrarFicha();
+  $("encTitulo").textContent = `Encuesta · Poste ${nombre(e)}`;
+  $("encuesta").hidden = false;
+  pintarEncuesta();
+}
+
+function pintarEncuesta() {
+  const f = enc.f, mal = enc.mal, proy = f.obra === "proyectado";
+  const bloque = bloqueDe(f);
+  const err = (k) => (mal[k] ? " mal" : "");
+  const msg = (k) => (mal[k] ? `<div class="nota" style="color:#b71c1c">${mal[k]}</div>` : "");
+  const opc = (k, valores, tag, extra = {}) => `<div class="campo${err(k)}"><label>${extra.titulo || k}${tag ? ` <span class="tag">${tag}</span>` : ""}</label>` +
+    `<div class="opc">${valores.map(([v, t]) => `<button data-k="${k}" data-v="${v}" class="${f[k] === v ? "on" : ""}">${t || v}</button>`).join("")}</div>${msg(k)}</div>`;
+  const campo = (k, titulo, tag, tipo = "text", pre) => `<div class="campo${err(k)}"><label>${titulo} <span class="tag">${tag}</span></label>` +
+    `<input type="${tipo}" ${tipo === "number" ? 'inputmode="decimal"' : ""} data-t="${k}" value="${(f[k] ?? "").toString().replace(/"/g, "&quot;")}" class="${pre ? "pre" : ""}">${msg(k)}</div>`;
+  const si = [["Sí"], ["No"]];
+  const codigoONV = (k, kv, titulo) => opc(k, [["Código"], ["NV", "NV (No visible)"]], "", { titulo }) + (f[k] === "Código" ? campo(kv, "Escribe el código", "") : "");
+
+  const filtro = normal(enc.buscar);
+  const coincide = PROPIETARIOS.filter(([n, w]) => !filtro || normal(n + " " + w).includes(filtro)).slice(0, 8);
+
+  let h = "";
+  if (Object.keys(mal).length) h += `<div class="errores"><b>Faltan ${Object.keys(mal).length} respuestas.</b> Están marcadas en rojo.</div>`;
+  h += `<div class="sec-t">Qué poste es</div>`;
+  h += opc("obra", [["existente", "Existente"], ["proyectado", "Proyectado"]], "(supuesto: define el bloque)", { titulo: "¿Existente o proyectado?" });
+  if (!proy) {
+    h += `<div class="campo${err("estructura")}"><label>Tipo de poste <span class="tag">BLOQUE</span></label><select id="selEstructura"><option value="">Escoge…</option>` +
+      Object.entries(ESTRUCTURAS).map(([k, t]) => `<option value="${k}"${f.estructura === k ? " selected" : ""}>${t}</option>`).join("") + `</select>${msg("estructura")}</div>`;
+    if (f.estructura && f.estructura !== "alumbrado") h += opc("trf", si, "", { titulo: "¿Con transformador?" });
+  } else h += `<div class="nota">Poste proyectado: bloque PT_Proyectado, sin estado y con ocupación 0.</div>`;
+  h += `<div class="bloque">Bloque que usará el agente: <b>${bloque === "NO_EXISTE" ? "⚠ no existe esa combinación" : bloque || "—"}</b></div>`;
+
+  h += `<div class="sec-t">Datos del poste</div>`;
+  h += campo("material", "MATERIAL_DEL_POSTE", "precargado", "text", true);
+  h += campo("altura", "ALTURA_(M)", f.estructura === "concreto" && f.trf !== "Sí" ? "se escribe: define el bloque" : "precargado", "number", true);
+  h += campo("carga", "CARGA_(KGF)", f.estructura === "concreto" && f.trf !== "Sí" ? "510, 750, 1050 o 1350" : "precargado", "number", true);
+  h += opc("alumbrado", si, "precargado Sí en alumbrado", { titulo: "ALUMBRADO_PÚBLICO" });
+  h += opc("tipoPoste", [["Eléctrico"], ["Mixto"], ["Telemático"]], "", { titulo: "TIPO_DE_POSTE" });
+  h += opc("maniobra", si, "precargado", { titulo: "POSTE_CON_MANIOBRA" });
+  if (f.maniobra === "Sí") h += codigoONV("trfCodigo", "trfCodigoValor", "CÓDIGO_TRANSFORMADOR");
+  h += codigoONV("pacvi", "pacviCodigo", "PACVI");
+
+  h += `<div class="sec-t">Propietario</div>`;
+  h += `<div class="campo${err("propietario")}"><label>PROPIETARIO <span class="tag">escribe y la lista se cierra</span></label>` +
+    `<input type="text" id="busca" placeholder="${f.propietario || "Buscar…"}" value="${enc.buscar.replace(/"/g, "&quot;")}">` +
+    (f.propietario ? `<div class="nota">Escogido: <b>${f.propietario}</b></div>` : "") +
+    `<div class="lista-prop">${filtro ? coincide.map(([n, w]) => `<button data-prop="${n}">${n}${w ? ` <span class="tag">${w}</span>` : ""}</button>`).join("") : ""}</div>${msg("propietario")}</div>`;
+  if (f.propietario === "OTRO") h += campo("propietarioOtro", "Nombre del propietario", "");
+
+  h += `<div class="sec-t">Estado y red</div>`;
+  if (!proy) h += opc("estado", [["Bueno"], ["Malo"]], "", { titulo: "ESTADO" }) + (f.estado === "Malo" ? '<div class="nota">Con «Malo» la app insertará una nota de estado en el dibujo.</div>' : "");
+  h += campo("ocupacion", "PORCENTAJE_DE_OCUPACIÓN", proy ? "siempre 0 en proyectados" : "número", "number", proy);
+  h += opc("continuidad", si, "", { titulo: "CONTINUIDAD_ELÉCTRICA" });
+  h += opc("finRed", si, "", { titulo: "POSTE_FIN_DE_RED" });
+  h += opc("cruceta", si, "", { titulo: "CRUCETA" });
+  if (f.cruceta === "Sí") h += opc("crucetaTipo", [["existente", "Solo existente"], ["proyectada", "Solo proyectada"], ["ambas", "Existente y proyectada"]], "", { titulo: "¿Qué cruceta?" });
+  h += opc("bajante", si, "", { titulo: "TUBO_BAJANTE" });
+
+  h += `<div class="sec-t">Cantidades</div>`;
+  h += campo("activos", "ELEMENTOS_ACTIVOS", "número", "number") + campo("pasivos", "ELEMENTOS_PASIVOS", "número", "number") +
+    campo("empalmes", "NÚMERO_DE_EMPALMES", "número", "number") + campo("reservas", "RESERVAS", "número", "number");
+
+  h += `<div class="sec-t">Otros</div>`;
+  h += campo("direccion", "DIRECCIÓN", "(prototipo: texto; la app real la arma por partes)");
+  h += `<div class="campo"><label>OBSERVACIONES</label><textarea rows="3" data-t="observaciones">${f.observaciones}</textarea></div>`;
+  h += `<div class="nota">Fotos: aún no están en el prototipo.</div>`;
+
+  const y = $("encBody").scrollTop;
+  $("encBody").innerHTML = h;
+  $("encBody").scrollTop = y;
+  const cuerpo = $("encBody");
+  cuerpo.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => {
+    f[b.dataset.k] = f[b.dataset.k] === b.dataset.v ? "" : b.dataset.v;
+    if (["obra", "trf"].includes(b.dataset.k)) precargar(f);
+    delete mal[b.dataset.k];
+    pintarEncuesta();
+  }));
+  cuerpo.querySelectorAll("[data-t]").forEach((i) => (i.oninput = () => { f[i.dataset.t] = i.value; delete mal[i.dataset.t]; if (i.dataset.t === "ocupacion") f.tocoOcupacion = true; if (["altura", "carga"].includes(i.dataset.t)) $("encBody").querySelector(".bloque b").textContent = bloqueDe(f) === "NO_EXISTE" ? "⚠ no existe esa combinación" : bloqueDe(f) || "—"; }));
+  const sel = $("selEstructura");
+  if (sel) sel.onchange = () => { f.estructura = sel.value; delete mal.estructura; precargar(f); pintarEncuesta(); };
+  const busca = $("busca");
+  if (busca) {
+    busca.oninput = () => { enc.buscar = busca.value; pintarEncuesta(); const b = $("busca"); b.focus(); b.setSelectionRange(b.value.length, b.value.length); };
+    cuerpo.querySelectorAll("[data-prop]").forEach((b) => (b.onclick = () => { f.propietario = b.dataset.prop; enc.buscar = ""; delete mal.propietario; pintarEncuesta(); }));
+  }
+}
+
+function guardarEncuesta() {
+  enc.mal = validarPoste(enc.f);
+  if (Object.keys(enc.mal).length) {
+    pintarEncuesta();
+    const primero = $("encBody").querySelector(".mal");
+    if (primero) primero.scrollIntoView({ block: "center" });
+    return;
+  }
+  const { id } = enc;
+  const respuestas = { ...enc.f, bloque: bloqueDe(enc.f), t: Date.now() };
+  delete respuestas.tocoOcupacion;
+  $("encuesta").hidden = true;
+  enc = null;
+  cambiar(() => { elemento(id).encuesta = respuestas; });
+  avisar("Encuesta guardada.");
+}
+
+function resumenEncuesta(e) {
+  const r = e.encuesta;
+  if (!r) return '<div class="nota">Encuesta: sin llenar.</div><button id="fEncuesta">Llenar encuesta</button>';
+  const filas = [["Bloque", r.bloque], ["Propietario", r.propietario === "OTRO" ? "OTRO: " + r.propietarioOtro : r.propietario], ["Altura / carga", `${r.altura} m / ${r.carga} kgf`],
+    ["PACVI", r.pacvi === "Código" ? r.pacviCodigo : "NV"], ["Estado", r.estado || "—"], ["Tipo", r.tipoPoste], ["Ocupación", r.ocupacion + " %"],
+    ["Cruceta", r.cruceta === "Sí" ? r.crucetaTipo : "No"], ["Tubo bajante", r.bajante]];
+  return `<div class="resumen">${filas.map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join("")}</div><button id="fEncuesta">Editar encuesta</button>`;
+}
+
+$("encCancelar").onclick = () => { $("encuesta").hidden = true; enc = null; };
+$("encGuardar").onclick = guardarEncuesta;
+
 // ---------- Revisión antes de entregar ----------
 function revisar() {
   cerrarMenu();
@@ -520,7 +741,8 @@ function revisar() {
 
   const lista = (titulo, cosas) => cosas.length ? `<div><b>${titulo}</b><ul>${cosas.map((c) => `<li>${c}</li>`).join("")}</ul></div>` : "";
   const html = lista("Sin conectar (no dejaría entregar)", sueltos.map(conCercano)) +
-    lista("Predios sin acometida (solo vale en reserva, lote o parque)", sinAcometida.map((p) => "Pr" + p.numero));
+    lista("Predios sin acometida (solo vale en reserva, lote o parque)", sinAcometida.map((p) => "Pr" + p.numero)) +
+    lista("Postes con la encuesta sin llenar", elementos.filter((e) => e.tipo === "poste" && !e.encuesta).map(nombre));
   redibujar([...sueltos, ...sinAcometida].map((x) => x.id));
   abrirFicha((html || "<b>No hay nada pendiente por revisar.</b>") + '<div class="botones"><button class="sec" id="fCerrar">Cerrar</button></div>');
   $("fCerrar").onclick = () => { cerrarFicha(); redibujar(); };
