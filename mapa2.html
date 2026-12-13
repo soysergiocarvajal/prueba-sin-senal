@@ -169,7 +169,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 11</div>
+    <div class="nota">Prototipo 12</div>
   </div>
 </div>
 
@@ -541,7 +541,7 @@ const PROPIETARIOS = [
   ["ENEL COLOMBIA", "Bogotá y Cundinamarca"], ["DISPAC", "Chocó"], ["ENERAR", "Arauca"], ["EER", "Energía del Putumayo"], ["ENERCA", "Casanare"],
   ["EPM", "Antioquia"], ["ESSA", "Grupo EPM, Santander"], ["ISA INTERCOLOMBIA", ""], ["ISAGÉN", ""], ["TRANSELCA", ""], ["CELSIA TRANSMISIÓN", ""],
   ["AZTECA COMUNICACIONES", ""], ["ON NET FIBRA COLOMBIA", ""], ["CLARO", "Comcel, Telmex"], ["TIGO", "Tigo Une"], ["ETB", "Bogotá"], ["UFINET", ""],
-  ["INTERNEXA", ""], ["WOM", "Red Móvil"], ["METROTEL", "Barranquilla"], ["MOVISTAR", "Telefónica"], ["ATC COLOMBIA", "American Tower"],
+  ["INTERNEXA", ""], ["WOM", "Red Móvil"], ["METROTEL", "Barranquilla"], ["MOVISTAR", "Telefónica"], ["SOMOS INTERNET", ""], ["ATC COLOMBIA", "American Tower"],
   ["PTI", "Phoenix Tower International"], ["ATP", "Andean Telecom Partners"], ["SBA COMMUNICATIONS", ""], ["BALCANES TOWERS", ""],
   ["TOWERONE WIRELESS", ""], ["IHS TOWERS", ""], ["OTRO", ""], ["NO IDENTIFICADO", ""], ["PRIVADO", ""], ["COPROPIEDAD", ""],
 ];
@@ -589,7 +589,12 @@ function validarPoste(f) {
   const mal = {};
   const pide = (k, texto) => { if (!String(f[k] ?? "").trim()) mal[k] = texto || "Falta responder."; };
   const proy = f.obra === "proyectado";
-  pide("obra"); pide("estructura");
+  pide("obra");
+  if (proy) {   // poste proyectado: solo se pide el propietario
+    pide("propietario"); if (f.propietario === "OTRO") pide("propietarioOtro", "Escribe el nombre del propietario.");
+    return mal;
+  }
+  pide("estructura");
   if (f.estructura && !["alumbrado"].includes(f.estructura) && !proy) pide("trf");
   if (bloqueDe(f) === "NO_EXISTE") mal.carga = "Esa altura y carga no existen en los bloques.";
   ["material", "altura", "carga"].forEach((k) => pide(k));
@@ -645,6 +650,7 @@ function pintarEncuesta() {
   } else h += `<div class="nota">Poste proyectado: bloque PT_Proyectado, sin estado y con ocupación 0.</div>`;
   h += `<div class="bloque">Bloque que usará el agente: <b>${bloque === "NO_EXISTE" ? "⚠ no existe esa combinación" : bloque || "—"}</b></div>`;
 
+  if (!proy) {
   h += `<div class="sec-t">Datos del poste</div>`;
   h += campo("material", "MATERIAL_DEL_POSTE", "precargado", "text", true);
   h += campo("altura", "ALTURA_(M)", f.estructura === "concreto" && f.trf !== "Sí" ? "se escribe: define el bloque" : "precargado", "number", true);
@@ -655,6 +661,7 @@ function pintarEncuesta() {
   if (f.maniobra === "Sí") h += codigoONV("trfCodigo", "trfCodigoValor", "CÓDIGO_TRANSFORMADOR");
   h += codigoONV("pacvi", "pacviCodigo", "PACVI");
 
+  }
   h += `<div class="sec-t">Propietario</div>`;
   h += `<div class="campo${err("propietario")}"><label>PROPIETARIO <span class="tag">escribe y la lista se cierra</span></label>` +
     `<input type="text" id="busca" placeholder="${f.propietario || "Buscar…"}" value="${enc.buscar.replace(/"/g, "&quot;")}">` +
@@ -662,8 +669,9 @@ function pintarEncuesta() {
     `<div class="lista-prop">${filtro ? coincide.map(([n, w]) => `<button data-prop="${n}">${n}${w ? ` <span class="tag">${w}</span>` : ""}</button>`).join("") : ""}</div>${msg("propietario")}</div>`;
   if (f.propietario === "OTRO") h += campo("propietarioOtro", "Nombre del propietario", "");
 
+  if (!proy) {
   h += `<div class="sec-t">Estado y red</div>`;
-  if (!proy) h += opc("estado", [["Bueno"], ["Malo"]], "", { titulo: "ESTADO" }) + (f.estado === "Malo" ? '<div class="nota">Con «Malo» la app insertará una nota de estado en el dibujo.</div>' : "");
+  h += opc("estado", [["Bueno"], ["Malo"]], "", { titulo: "ESTADO" }) + (f.estado === "Malo" ? '<div class="nota">Con «Malo» la app insertará una nota de estado en el dibujo.</div>' : "");
   h += campo("ocupacion", "PORCENTAJE_DE_OCUPACIÓN", proy ? "siempre 0 en proyectados" : "número", "number", proy);
   h += opc("continuidad", si, "", { titulo: "CONTINUIDAD_ELÉCTRICA" });
   h += opc("finRed", si, "", { titulo: "POSTE_FIN_DE_RED" });
@@ -675,9 +683,11 @@ function pintarEncuesta() {
   h += campo("activos", "ELEMENTOS_ACTIVOS", "número", "number") + campo("pasivos", "ELEMENTOS_PASIVOS", "número", "number") +
     campo("empalmes", "NÚMERO_DE_EMPALMES", "número", "number") + campo("reservas", "RESERVAS", "número", "number");
 
+  }
   h += `<div class="sec-t">Otros</div>`;
   h += campo("direccion", "DIRECCIÓN", "(prototipo: texto; la app real la arma por partes)");
-  h += `<div class="campo"><label>OBSERVACIONES</label><textarea rows="3" data-t="observaciones">${f.observaciones}</textarea></div>`;
+  h += `<div class="campo"><label>OBSERVACIONES <span class="tag">opcional</span></label><textarea rows="3" data-t="observaciones">${f.observaciones}</textarea>` +
+    `<button class="sec" id="btnDictar" style="margin-top:6px;width:100%">${escucha ? "⏹ Parar el dictado" : "🎤 Dictar con la voz"}</button><div class="nota" id="notaDictado"></div></div>`;
   h += `<div class="nota">Fotos: aún no están en el prototipo.</div>`;
 
   const y = $("encBody").scrollTop;
@@ -691,6 +701,7 @@ function pintarEncuesta() {
     pintarEncuesta();
   }));
   cuerpo.querySelectorAll("[data-t]").forEach((i) => (i.oninput = () => { f[i.dataset.t] = i.value; delete mal[i.dataset.t]; if (i.dataset.t === "ocupacion") f.tocoOcupacion = true; if (["altura", "carga"].includes(i.dataset.t)) $("encBody").querySelector(".bloque b").textContent = bloqueDe(f) === "NO_EXISTE" ? "⚠ no existe esa combinación" : bloqueDe(f) || "—"; }));
+  $("btnDictar").onclick = dictar;
   const sel = $("selEstructura");
   if (sel) sel.onchange = () => {
     const [base, a, c] = sel.value.split("|");
@@ -706,7 +717,34 @@ function pintarEncuesta() {
   }
 }
 
+// Dictado por voz (Chrome del celular; necesita señal). El micrófono del teclado también sirve.
+let escucha = null;
+function dictar() {
+  const nota = (t) => { if ($("notaDictado")) $("notaDictado").textContent = t; };
+  const Voz = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Voz) return nota("Este navegador no dicta aquí. Usa el micrófono del teclado del celular.");
+  if (escucha) { escucha.stop(); return; }
+  const r = new Voz();
+  r.lang = "es-CO";
+  r.continuous = true;
+  r.interimResults = false;
+  r.onresult = (ev) => {
+    const texto = [...ev.results].slice(ev.resultIndex).filter((x) => x.isFinal).map((x) => x[0].transcript.trim()).join(" ");
+    if (!texto || !enc) return;
+    enc.f.observaciones = (enc.f.observaciones + " " + texto).trim();
+    const caja = document.querySelector('[data-t="observaciones"]');
+    if (caja) caja.value = enc.f.observaciones;
+  };
+  r.onerror = (ev) => { nota(ev.error === "not-allowed" ? "Permite el micrófono en el navegador." : ev.error === "network" ? "El dictado necesita señal. Usa el micrófono del teclado." : "No se pudo dictar: " + ev.error); };
+  r.onend = () => { escucha = null; const b = $("btnDictar"); if (b) b.textContent = "🎤 Dictar con la voz"; };
+  escucha = r;
+  r.start();
+  $("btnDictar").textContent = "⏹ Parar el dictado";
+  nota("Escuchando… habla y toca de nuevo para parar.");
+}
+
 function guardarEncuesta() {
+  if (escucha) escucha.stop();
   enc.mal = validarPoste(enc.f);
   if (Object.keys(enc.mal).length) {
     pintarEncuesta();
@@ -715,8 +753,12 @@ function guardarEncuesta() {
     return;
   }
   const { id } = enc;
-  const respuestas = { ...enc.f, bloque: bloqueDe(enc.f), t: Date.now() };
+  let respuestas = { ...enc.f, bloque: bloqueDe(enc.f), t: Date.now() };
   ["tocoOcupacion", "preAltura", "preCarga"].forEach((k) => delete respuestas[k]);
+  if (respuestas.obra === "proyectado") {   // en proyectado solo cuenta el propietario; lo demás queda vacío
+    const { obra, bloque, t, material, altura, carga, ocupacion, propietario, propietarioOtro, direccion, observaciones } = respuestas;
+    respuestas = { obra, bloque, t, material, altura, carga, ocupacion, propietario, propietarioOtro, direccion, observaciones };
+  }
   const nuevo = enc.nuevo;
   $("encuesta").hidden = true;
   enc = null;
@@ -734,6 +776,7 @@ function guardarEncuesta() {
 function resumenEncuesta(e) {
   const r = e.encuesta;
   if (!r) return '<div class="nota">Encuesta: sin llenar.</div><button id="fEncuesta">Llenar encuesta</button>';
+  if (r.obra === "proyectado") return `<div class="resumen"><div><span>Bloque</span><b>${r.bloque}</b></div><div><span>Propietario</span><b>${r.propietario === "OTRO" ? "OTRO: " + r.propietarioOtro : r.propietario}</b></div></div><button id="fEncuesta">Editar encuesta</button>`;
   const filas = [["Bloque", r.bloque], ["Propietario", r.propietario === "OTRO" ? "OTRO: " + r.propietarioOtro : r.propietario], ["Altura / carga", `${r.altura} m / ${r.carga} kgf`],
     ["PACVI", r.pacvi === "Código" ? r.pacviCodigo : "NV"], ["Estado", r.estado || "—"], ["Tipo", r.tipoPoste], ["Ocupación", r.ocupacion + " %"],
     ["Cruceta", r.cruceta === "Sí" ? r.crucetaTipo : "No"], ["Tubo bajante", r.bajante]];
@@ -741,6 +784,7 @@ function resumenEncuesta(e) {
 }
 
 $("encCancelar").onclick = () => {
+  if (escucha) escucha.stop();
   const nuevo = enc?.nuevo;
   $("encuesta").hidden = true;
   enc = null;
