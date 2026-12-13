@@ -124,6 +124,11 @@
   <div id="menu" hidden>
     <button id="btnCerrar" class="sec">✕ Cerrar</button>
 
+    <h4>Buscar</h4>
+    <input type="text" id="busq" placeholder="ID-ESURVEY (ID5) o coordenada" style="width:100%;font-size:15px;padding:9px;border:1px solid #b8c0cc;border-radius:8px">
+    <button id="btnIr">Ir al punto</button>
+    <div id="resBusq"></div>
+
     <h4>Tipo de mapa</h4>
     <select id="selVista">
       <option value="azul">Azul</option>
@@ -169,7 +174,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 12</div>
+    <div class="nota">Prototipo 15</div>
   </div>
 </div>
 
@@ -187,7 +192,7 @@ const TIPOS = {
   poste:  { letra: "P", nombre: "Poste",  forma: '<circle cx="14" cy="14" r="8" fill="#8d5524"' },
   torre:  { letra: "T", nombre: "Torre",  forma: '<path d="M14 3L24 21H4Z" fill="#7b1fa2"' },
   camara: { letra: "C", nombre: "Cámara", forma: '<rect x="6" y="6" width="16" height="16" fill="#00897b"' },
-  cruce:  { letra: "X", nombre: "Cruce americano", forma: '<path d="M14 1L27 14L14 27L1 14Z" fill="#91a552"' },
+  cruce:  { letra: "X", nombre: "Cruce americano", forma: '<circle cx="14" cy="14" r="7" fill="#c6d21a"' },
 };
 const PREDIOS = ["Casa", "Urbanización", "Edificio", "Gubernamental", "Iglesia", "Comercial", "Salud",
   "Deportivo", "Cultural", "Educativo", "Parque", "Lote", "Reserva", "Transporte"];
@@ -244,6 +249,10 @@ datos.elementos = datos.elementos || [];
 datos.lineas = datos.lineas || [];
 datos.predios = datos.predios || [];
 datos.lineas.forEach((l, i) => { l.id = l.id || "L" + (l.t || 0) + "-" + i; });
+// ID-ESURVEY (provisional: consecutivo de este celular). Lo ya sembrado sin ID lo recibe aquí.
+datos.contadorId = datos.contadorId || 0;
+[...datos.elementos, ...datos.predios].filter((x) => !x.esid).sort((a, b) => (a.t || 0) - (b.t || 0)).forEach((x) => { x.esid = "ID" + ++datos.contadorId; });
+const nuevoId = () => "ID" + ++datos.contadorId;
 
 let pintados = [];         // todo lo dibujado en el mapa
 let modo = null;           // null, "linea", "predio", "frente", "mover" o el tipo que se está sembrando
@@ -370,12 +379,17 @@ function punto(p, grande, color) {
   });
 }
 
-function icono(tipo, resaltado, alzado) {
+const COLOR_PROYECTADO = "#007fff";   // capa INFRA_PROYECTADA
+const esProyectado = (e) => e.encuesta?.obra === "proyectado" || !!e.proyectado;
+
+function icono(tipo, resaltado, alzado, proyectado) {
   const aro = resaltado ? '<circle cx="14" cy="14" r="13" fill="none" stroke="#ff1744" stroke-width="2.5"/>' : "";
   const halo = alzado ? '<circle cx="14" cy="14" r="12.5" fill="#ffeb3b" fill-opacity=".35" stroke="#ffeb3b" stroke-width="2.5"/>' : "";
   const lado = alzado ? 40 : 28;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">${halo}${aro}` +
-    `${TIPOS[tipo].forma} stroke="#fff" stroke-width="2"/><circle cx="14" cy="14" r="2" fill="#fff"/></svg>`;
+    (proyectado
+      ? `${TIPOS[tipo].forma.replace(/fill="[^"]*"/, 'fill="#d6ebff"')} stroke="${COLOR_PROYECTADO}" stroke-width="3" stroke-dasharray="4 2.5"/><circle cx="14" cy="14" r="2" fill="${COLOR_PROYECTADO}"/></svg>`
+      : `${TIPOS[tipo].forma} stroke="#fff" stroke-width="2"/><circle cx="14" cy="14" r="2" fill="#fff"/></svg>`);
   return {
     url: "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(svg),
     scaledSize: new google.maps.Size(lado, lado),
@@ -417,7 +431,7 @@ function redibujar(marcados = []) {
   vivos(datos.elementos).forEach((e) => {
     const alzado = movimiento?.id === e.id;
     const pin = poner(new google.maps.Marker({
-      map: mapa, position: { lat: e.lat, lng: e.lng }, icon: icono(e.tipo, marcados.includes(e.id), alzado), title: nombre(e), zIndex: alzado ? 8 : 6,
+      map: mapa, position: { lat: e.lat, lng: e.lng }, icon: icono(e.tipo, marcados.includes(e.id), alzado, esProyectado(e)), title: nombre(e), zIndex: alzado ? 8 : 6,
       clickable: tocable || alzado, draggable: alzado, crossOnDrag: false,
       label: { text: nombre(e), color: "#ffffff", fontSize: "11px", fontWeight: "700", className: "rotulo" },
     }));
@@ -502,7 +516,7 @@ function enlazarConectadas() {
 
 function fichaElemento(e) {
   const corregido = e.gps ? `corregido ${metros(e.gps, e).toFixed(1)} m desde el GPS (±${Math.round(e.gps.precision)} m)` : "sin GPS";
-  fichaCon(`${TIPOS[e.tipo].nombre} ${nombre(e)}`, `<div class="nota">${e.lat.toFixed(6)}, ${e.lng.toFixed(6)} · ${corregido}</div>` +
+  fichaCon(`${TIPOS[e.tipo].nombre} ${nombre(e)}${esProyectado(e) ? " (proyectado)" : ""}`, `<div class="nota"><b>ID-ESURVEY: ${e.esid}</b> · ${e.lat.toFixed(6)}, ${e.lng.toFixed(6)} · ${corregido}</div>` +
     (e.tipo === "poste" ? resumenEncuesta(e) : '<div class="nota">Encuesta de este elemento: todavía no está en el prototipo.</div>') + conectadas("el", e.id),
     () => eliminarCosa(e, "el"));
   if ($("fEncuesta")) $("fEncuesta").onclick = () => abrirEncuesta(e);
@@ -510,7 +524,7 @@ function fichaElemento(e) {
 }
 
 function fichaPredio(p) {
-  fichaCon(`Predio Pr${p.numero}`, `<div class="nota">${p.vertices.length} vértices</div>` + conectadas("pr", p.id), () => eliminarCosa(p, "pr"));
+  fichaCon(`Predio Pr${p.numero}`, `<div class="nota"><b>ID-ESURVEY: ${p.esid}</b> · ${p.vertices.length} vértices</div>` + conectadas("pr", p.id), () => eliminarCosa(p, "pr"));
   enlazarConectadas();
 }
 
@@ -685,7 +699,7 @@ function pintarEncuesta() {
 
   }
   h += `<div class="sec-t">Otros</div>`;
-  h += campo("direccion", "DIRECCIÓN", "(prototipo: texto; la app real la arma por partes)");
+  h += campo("direccion", "DIRECCIÓN", "opcional por ahora (prototipo: texto; la app real la arma por partes)");
   h += `<div class="campo"><label>OBSERVACIONES <span class="tag">opcional</span></label><textarea rows="3" data-t="observaciones">${f.observaciones}</textarea>` +
     `<button class="sec" id="btnDictar" style="margin-top:6px;width:100%">${escucha ? "⏹ Parar el dictado" : "🎤 Dictar con la voz"}</button><div class="nota" id="notaDictado"></div></div>`;
   h += `<div class="nota">Fotos: aún no están en el prototipo.</div>`;
@@ -776,7 +790,7 @@ function guardarEncuesta() {
 function resumenEncuesta(e) {
   const r = e.encuesta;
   if (!r) return '<div class="nota">Encuesta: sin llenar.</div><button id="fEncuesta">Llenar encuesta</button>';
-  if (r.obra === "proyectado") return `<div class="resumen"><div><span>Bloque</span><b>${r.bloque}</b></div><div><span>Propietario</span><b>${r.propietario === "OTRO" ? "OTRO: " + r.propietarioOtro : r.propietario}</b></div></div><button id="fEncuesta">Editar encuesta</button>`;
+  if (r.obra === "proyectado") return `<div class="resumen"><div><span>Bloque</span><b>${r.bloque}</b></div><div><span>Propietario</span><b>${r.propietario === "OTRO" ? "OTRO: " + r.propietarioOtro : r.propietario}</b></div><div><span>Dirección</span><b>${r.direccion || "—"}</b></div></div><button id="fEncuesta">Editar encuesta</button>`;
   const filas = [["Bloque", r.bloque], ["Propietario", r.propietario === "OTRO" ? "OTRO: " + r.propietarioOtro : r.propietario], ["Altura / carga", `${r.altura} m / ${r.carga} kgf`],
     ["PACVI", r.pacvi === "Código" ? r.pacviCodigo : "NV"], ["Estado", r.estado || "—"], ["Tipo", r.tipoPoste], ["Ocupación", r.ocupacion + " %"],
     ["Cruceta", r.cruceta === "Sí" ? r.crucetaTipo : "No"], ["Tubo bajante", r.bajante]];
@@ -903,7 +917,7 @@ function sembrar(tipo) {
   const numero = siguienteNumero(datos.elementos.filter((e) => e.tipo === tipo));
   const e = { id: tipo + numero + "-" + Date.now(), tipo, numero, lat: c.lat, lng: c.lng, gps: yo ? { ...yo } : null, t: Date.now() };
   const plan = planDividir(e);
-  cambiar(() => { datos.elementos.push(e); if (plan) plan.hacer(); });
+  cambiar(() => { e.esid = nuevoId(); datos.elementos.push(e); if (plan) plan.hacer(); });
   const mala = !yo || yo.precision > MALA_GPS_M;
   if (tipo === "poste") return abrirEncuesta(elemento(e.id), true);
   avisar(`${TIPOS[tipo].nombre} ${nombre(e)} sembrado.` + (plan ? " " + plan.texto : "") +
@@ -1212,9 +1226,48 @@ function elegirFrente(toque) {
   const a = vertices[lado.i], b = vertices[(lado.i + 1) % vertices.length];
   const numero = siguienteNumero(datos.predios);
   const nuevo = { id: "Pr" + numero + "-" + Date.now(), numero, vertices, frente: lado.i, centro: { lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2 }, t: Date.now() };
-  cambiar(() => datos.predios.push(nuevo));
+  cambiar(() => { nuevo.esid = nuevoId(); datos.predios.push(nuevo); });
   reiniciarTrazo();
   avisar(`Predio Pr${numero} sembrado.`);
+}
+
+// ---------- Buscador: por ID o por coordenada ----------
+let marcaBusca = null, relojBusca = null;
+
+function irA(p, id) {
+  cerrarMenu();
+  seguir(false);
+  mapa.setZoom(Math.max(mapa.getZoom(), 21));
+  mapa.panTo({ lat: p.lat, lng: p.lng });
+  if (marcaBusca) marcaBusca.setMap(null);
+  marcaBusca = new google.maps.Marker({
+    map: mapa, position: { lat: p.lat, lng: p.lng }, clickable: false, zIndex: 10,
+    icon: { path: google.maps.SymbolPath.CIRCLE, scale: id ? 22 : 9, fillOpacity: id ? 0 : 0.9, fillColor: "#ffeb3b", strokeColor: "#ffeb3b", strokeWeight: 4 },
+  });
+  clearTimeout(relojBusca);
+  relojBusca = setTimeout(() => { marcaBusca.setMap(null); marcaBusca = null; }, 8000);
+}
+
+function buscar() {
+  const q = $("busq").value.trim();
+  const res = $("resBusq");
+  res.innerHTML = "";
+  if (!q) return;
+  // coordenada: dos números, «6.2054, -75.5876» (también con coma decimal)
+  const nums = q.match(/-?\d+(?:[.,]\d+)?/g);
+  if (nums && nums.length === 2 && /^[\s\d.,;+-]+$/.test(q)) {
+    const [lat, lng] = nums.map((n) => parseFloat(n.replace(",", ".")));
+    if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return irA({ lat, lng });
+    return avisar("Esa coordenada no es válida. Escribe latitud y longitud, por ejemplo 6.2054, -75.5876.", true);
+  }
+  // ID-ESURVEY: «ID5» o solo «5». Es único, así que lleva a un solo punto.
+  const m = q.replace(/\s+/g, "").match(/^(?:id)?(\d+)$/i);
+  const cosa = m && [...vivos(datos.elementos).map((e) => ({ id: e.id, esid: e.esid, p: e })), ...vivos(datos.predios).map((x) => ({ id: x.id, esid: x.esid, p: x.centro }))]
+    .find((c) => c.esid === "ID" + m[1]);
+  if (!cosa) { res.innerHTML = '<div class="nota">No encontré ese ID-ESURVEY (por ejemplo ID5). También puedes escribir una coordenada.</div>'; return; }
+  redibujar([cosa.id]);
+  setTimeout(() => redibujar(), 8000);
+  irA(cosa.p, cosa.id);
 }
 
 // ---------- Mapa y menú ----------
@@ -1296,6 +1349,8 @@ contar();
 
 $("btnMenu").onclick = () => { cerrarFicha(); $("menu").hidden = false; };
 $("btnCerrar").onclick = cerrarMenu;
+$("btnIr").onclick = () => mapa && buscar();
+$("busq").onkeydown = (ev) => { if (ev.key === "Enter") buscar(); };
 $("btnYo").onclick = () => {
   seguir(true);
   if (yo) mapa.panTo({ lat: yo.lat, lng: yo.lng }); else avisar("Todavía no hay señal de GPS.");
