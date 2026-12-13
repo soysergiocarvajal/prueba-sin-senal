@@ -78,8 +78,8 @@
   <div id="abajo">
     <div id="aviso" hidden></div>
     <div id="flechas">
-      <button id="btnAtras" class="redondo" aria-label="Deshacer" style="position:static"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#1b1f24" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
-      <button id="btnAdelante" class="redondo" aria-label="Rehacer" style="position:static"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#1b1f24" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+      <button id="btnAtras" class="redondo" aria-label="Deshacer" style="position:static">↶</button>
+      <button id="btnAdelante" class="redondo" aria-label="Rehacer" style="position:static">↷</button>
     </div>
     <div id="herramienta" hidden></div>
     <div id="barra" hidden>
@@ -121,6 +121,7 @@
       <h5>Aéreo</h5>
       <button id="btnPoste">● Poste</button>
       <button id="btnTorre">▲ Torre</button>
+      <button id="btnCruce">◆ Cruce americano</button>
       <h5>Underground</h5>
       <button id="btnCamara">■ Cámara</button>
       <h5>Indoor</h5>
@@ -139,7 +140,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 7</div>
+    <div class="nota">Prototipo 9</div>
   </div>
 </div>
 
@@ -157,6 +158,7 @@ const TIPOS = {
   poste:  { letra: "P", nombre: "Poste",  forma: '<circle cx="14" cy="14" r="8" fill="#8d5524"' },
   torre:  { letra: "T", nombre: "Torre",  forma: '<path d="M14 3L24 21H4Z" fill="#7b1fa2"' },
   camara: { letra: "C", nombre: "Cámara", forma: '<rect x="6" y="6" width="16" height="16" fill="#00897b"' },
+  cruce:  { letra: "X", nombre: "Cruce americano", forma: '<path d="M14 1L27 14L14 27L1 14Z" fill="#91a552"' },
 };
 const PREDIOS = ["Casa", "Urbanización", "Edificio", "Gubernamental", "Iglesia", "Comercial", "Salud",
   "Deportivo", "Cultural", "Educativo", "Parque", "Lote", "Reserva", "Transporte"];
@@ -401,7 +403,7 @@ function redibujar(marcados = []) {
 }
 
 function contar() {
-  const p = vivos(datos.predios).length, i = vivos(datos.elementos).length, l = vivos(datos.lineas).length;
+  const p = vivos(datos.predios).length, i = vivos(datos.elementos).filter((e) => e.tipo !== "cruce").length, l = vivos(datos.lineas).length;
   $("contador").textContent = `Predios ${p} · HHPP — · Infra ${i} · Líneas ${l}`;
   $("cuentaPredios").textContent = `Predios: ${p} · HHPP: — (con la encuesta)`;
   $("cuentaInfra").textContent = `Elementos censados: ${i}`;
@@ -433,9 +435,21 @@ function eliminarCosa(cosa, clave) {
   cambiar(() => {
     const x = [...datos.elementos, ...datos.predios].find((o) => o.id === cosa.id);
     x.eliminado = true;
+    if (cosa.tipo === "cruce") {
+      // las líneas que el cruce partió vuelven a unirse
+      vivos(datos.lineas).forEach((a) => {
+        if (!a.grupo || a.puntos[a.puntos.length - 1].el !== cosa.id) return;
+        const b = vivos(datos.lineas).find((o) => o.grupo === a.grupo && o !== a && o.puntos[0].el === cosa.id);
+        if (!b) return;
+        a.puntos = [...a.puntos.slice(0, -1), ...b.puntos.slice(1)];
+        b.eliminado = true;
+        delete a.grupo;
+        delete b.grupo;
+      });
+    }
     vivos(datos.lineas).forEach((l) => { if (l.puntos.some((p) => p[clave] === cosa.id)) l.eliminado = true; });
   });
-  avisar("Eliminado, junto con sus líneas. Con ↶ lo recuperas.");
+  avisar(cosa.tipo === "cruce" ? "Cruce eliminado: las líneas se unieron de nuevo. Con ↶ lo recuperas." : "Eliminado, junto con sus líneas. Con ↶ lo recuperas.");
 }
 
 const claseLinea = (l) => tramos(l.puntos, l.tipo)[0].clase;
@@ -492,7 +506,7 @@ function fichaLinea(l) {
 function revisar() {
   cerrarMenu();
   if (modo) salirModo();
-  const lineas = vivos(datos.lineas), elementos = vivos(datos.elementos), predios = vivos(datos.predios);
+  const lineas = vivos(datos.lineas), elementos = vivos(datos.elementos).filter((e) => e.tipo !== "cruce"), predios = vivos(datos.predios);
   const toca = (clave, id) => lineas.some((l) => l.puntos.some((p) => p[clave] === id));
   const sueltos = elementos.filter((e) => !toca("el", e.id));
   const sinAcometida = predios.filter((p) => !toca("pr", p.id));
@@ -512,6 +526,77 @@ function revisar() {
   $("fCerrar").onclick = () => { cerrarFicha(); redibujar(); };
 }
 
+// ---------- Dividir líneas al insertar un elemento encima ----------
+const CLASES_DE = { poste: ["aerea"], torre: ["aerea"], cruce: ["aerea"], camara: ["canalizada", "canalizada_p"] };
+
+// Lado de una línea más cercano a un punto: {l, i, d}
+function ladoCercano(p, clases, radio) {
+  let mejor = null;
+  vivos(datos.lineas).forEach((l) => {
+    if (!clases.includes(claseLinea(l))) return;
+    l.puntos.slice(1).forEach((b, i) => {
+      const d = aLado(p, l.puntos[i], b);
+      if (d <= radio && (!mejor || d < mejor.d)) mejor = { l, i, d };
+    });
+  });
+  return mejor;
+}
+
+// Dónde se cruzan dos líneas aéreas, cerca de un punto: {p, a, b} con a y b = {l, i}
+function cruceCercano(c, radio) {
+  const k = Math.cos(c.lat * Math.PI / 180) * 111320;
+  const xy = (v) => ({ x: (v.lng - c.lng) * k, y: (v.lat - c.lat) * 110540 });
+  const lados = [];
+  vivos(datos.lineas).forEach((l) => {
+    if (claseLinea(l) !== "aerea") return;
+    l.puntos.slice(1).forEach((b, i) => lados.push({ l, i, a: xy(l.puntos[i]), b: xy(b) }));
+  });
+  let mejor = null;
+  lados.forEach((u, n) => lados.slice(n + 1).forEach((v) => {
+    if (u.l === v.l) return;
+    const rx = u.b.x - u.a.x, ry = u.b.y - u.a.y, sx = v.b.x - v.a.x, sy = v.b.y - v.a.y;
+    const den = rx * sy - ry * sx;
+    if (Math.abs(den) < 1e-9) return;
+    const t = ((v.a.x - u.a.x) * sy - (v.a.y - u.a.y) * sx) / den;
+    const w = ((v.a.x - u.a.x) * ry - (v.a.y - u.a.y) * rx) / den;
+    if (t <= 0.001 || t >= 0.999 || w <= 0.001 || w >= 0.999) return;
+    const x = u.a.x + t * rx, y = u.a.y + t * ry, d = Math.hypot(x, y);
+    if (d <= radio && (!mejor || d < mejor.d)) mejor = { d, p: { lat: c.lat + y / 110540, lng: c.lng + x / k }, a: { l: u.l, i: u.i }, b: { l: v.l, i: v.i } };
+  }));
+  return mejor;
+}
+
+// Parte una línea en dos, en el punto P (que pasa a ser un extremo de cada mitad)
+function partir(corte, e, p, grupo) {
+  const l = datos.lineas.find((x) => x.id === corte.l.id);
+  const clase = claseLinea(l);
+  const v = { lat: p.lat, lng: p.lng, el: e.id };
+  const resto = l.puntos.slice(corte.i + 1);
+  const otra = { id: "L" + Date.now() + "-" + Math.random().toString(36).slice(2, 7), puntos: [v, ...resto], tipo: clase, t: l.t, grupo };
+  l.puntos = [...l.puntos.slice(0, corte.i + 1), v];
+  l.tipo = clase;
+  l.grupo = grupo;
+  datos.lineas.push(otra);
+  return [l, otra];
+}
+
+// Decide qué líneas parte un elemento recién sembrado. Devuelve una función que lo hace y el texto del aviso.
+function planDividir(e) {
+  const radio = IMAN_PX * (e.tipo === "cruce" ? 1.3 : 0.6) * metrosPorPunto(e.lat);
+  const grupo = "G" + Date.now();
+  if (e.tipo === "cruce") {
+    const x = cruceCercano(e, radio);
+    if (x) {
+      e.lat = x.p.lat; e.lng = x.p.lng;             // el cruce queda justo en la intersección
+      return { texto: "Quedó en la intersección y partió las dos líneas.", hacer: () => { partir(x.a, e, x.p, grupo + "a"); partir(x.b, e, x.p, grupo + "b"); } };
+    }
+  }
+  const lado = ladoCercano(e, CLASES_DE[e.tipo], radio);
+  if (!lado) return e.tipo === "cruce" ? { texto: "No hay dos líneas aéreas que se crucen aquí: quedó solo.", hacer: () => {} } : null;
+  const antes = largo(lado.l.puntos);
+  return { texto: `Partió el tramo de ${antes.toFixed(1)} m en dos.`, hacer: () => partir(lado, e, e, grupo) };
+}
+
 // ---------- Sembrar: la herramienta queda activa, un toque por elemento ----------
 function sembrar(tipo) {
   const c = centro();
@@ -520,9 +605,10 @@ function sembrar(tipo) {
   const cerca = iguales.find((e) => metros(c, e) < JUNTOS_M);
   const numero = siguienteNumero(datos.elementos.filter((e) => e.tipo === tipo));
   const e = { id: tipo + numero + "-" + Date.now(), tipo, numero, lat: c.lat, lng: c.lng, gps: yo ? { ...yo } : null, t: Date.now() };
-  cambiar(() => datos.elementos.push(e));
+  const plan = planDividir(e);
+  cambiar(() => { datos.elementos.push(e); if (plan) plan.hacer(); });
   const mala = !yo || yo.precision > MALA_GPS_M;
-  avisar(`${TIPOS[tipo].nombre} ${nombre(e)} sembrado.` +
+  avisar(`${TIPOS[tipo].nombre} ${nombre(e)} sembrado.` + (plan ? " " + plan.texto : "") +
     (cerca ? ` Ojo: ${nombre(cerca)} está a ${metros(c, cerca).toFixed(1)} m.` : "") +
     (!yo ? " Sin GPS: revisa la posición." : mala ? ` GPS con precisión baja (±${Math.round(yo.precision)} m): revisa la posición.` : ""), mala || !!cerca);
 }
@@ -921,6 +1007,7 @@ $("selCenso").onchange = () => ponerPanel($("selCenso").value);
 $("selLinea").onchange = () => pintarTrazo();
 $("btnPoste").onclick = () => mapa && entrarModo("poste");
 $("btnTorre").onclick = () => mapa && entrarModo("torre");
+$("btnCruce").onclick = () => mapa && entrarModo("cruce");
 $("btnCamara").onclick = () => mapa && entrarModo("camara");
 $("btnPredio").onclick = () => mapa && entrarModo("predio");
 $("btnLinea").onclick = () => mapa && entrarModo("linea");
