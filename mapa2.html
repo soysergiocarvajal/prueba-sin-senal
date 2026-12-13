@@ -125,7 +125,7 @@
     <button id="btnCerrar" class="sec">✕ Cerrar</button>
 
     <h4>Buscar</h4>
-    <input type="text" id="busq" placeholder="ID-ESURVEY (ID5) o coordenada" style="width:100%;font-size:15px;padding:9px;border:1px solid #b8c0cc;border-radius:8px">
+    <input type="text" id="busq" placeholder="ID-ESURVEY (solo el número) o coordenada" style="width:100%;font-size:15px;padding:9px;border:1px solid #b8c0cc;border-radius:8px">
     <button id="btnIr">Ir al punto</button>
     <div id="resBusq"></div>
 
@@ -174,7 +174,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 15</div>
+    <div class="nota">Prototipo 17</div>
   </div>
 </div>
 
@@ -252,6 +252,7 @@ datos.lineas.forEach((l, i) => { l.id = l.id || "L" + (l.t || 0) + "-" + i; });
 // ID-ESURVEY (provisional: consecutivo de este celular). Lo ya sembrado sin ID lo recibe aquí.
 datos.contadorId = datos.contadorId || 0;
 [...datos.elementos, ...datos.predios].filter((x) => !x.esid).sort((a, b) => (a.t || 0) - (b.t || 0)).forEach((x) => { x.esid = "ID" + ++datos.contadorId; });
+const numeroId = (x) => String(x.esid).replace(/^ID/i, "");
 const nuevoId = () => "ID" + ++datos.contadorId;
 
 let pintados = [];         // todo lo dibujado en el mapa
@@ -516,7 +517,7 @@ function enlazarConectadas() {
 
 function fichaElemento(e) {
   const corregido = e.gps ? `corregido ${metros(e.gps, e).toFixed(1)} m desde el GPS (±${Math.round(e.gps.precision)} m)` : "sin GPS";
-  fichaCon(`${TIPOS[e.tipo].nombre} ${nombre(e)}${esProyectado(e) ? " (proyectado)" : ""}`, `<div class="nota"><b>ID-ESURVEY: ${e.esid}</b> · ${e.lat.toFixed(6)}, ${e.lng.toFixed(6)} · ${corregido}</div>` +
+  fichaCon(`${TIPOS[e.tipo].nombre} ${nombre(e)}${esProyectado(e) ? " (proyectado)" : ""}`, `<div class="nota"><b>ID-ESURVEY: ${numeroId(e)}</b> · ${e.lat.toFixed(6)}, ${e.lng.toFixed(6)} · ${corregido}</div>` +
     (e.tipo === "poste" ? resumenEncuesta(e) : '<div class="nota">Encuesta de este elemento: todavía no está en el prototipo.</div>') + conectadas("el", e.id),
     () => eliminarCosa(e, "el"));
   if ($("fEncuesta")) $("fEncuesta").onclick = () => abrirEncuesta(e);
@@ -524,7 +525,7 @@ function fichaElemento(e) {
 }
 
 function fichaPredio(p) {
-  fichaCon(`Predio Pr${p.numero}`, `<div class="nota"><b>ID-ESURVEY: ${p.esid}</b> · ${p.vertices.length} vértices</div>` + conectadas("pr", p.id), () => eliminarCosa(p, "pr"));
+  fichaCon(`Predio Pr${p.numero}`, `<div class="nota"><b>ID-ESURVEY: ${numeroId(p)}</b> · ${p.vertices.length} vértices</div>` + conectadas("pr", p.id), () => eliminarCosa(p, "pr"));
   enlazarConectadas();
 }
 
@@ -563,6 +564,36 @@ const ESTRUCTURAS = { concreto: "Concreto", madera: "Madera", metalico: "Metáli
 const CARGAS = { 8: [510, 750, 1050, 1350], 10: [510, 750, 1050, 1350], 12: [510, 750, 1050, 1350], 14: [750, 1050, 1350] };
 const SIGLA = { madera: "PM10_MAD", metalico: "PM10_MET", fibra: "PF10_FG" };
 
+const VIAS = [["CL", "Calle (CL)"], ["CR", "Carrera (CR)"], ["KR", "Carrera (KR)"], ["DG", "Diagonal (DG)"], ["TR", "Transversal (TR)"], ["AV", "Avenida (AV)"],
+  ["AVCL", "Avenida Calle (AVCL)"], ["AVCR", "Avenida Carrera (AVCR)"], ["CIR", "Circular (CIR)"], ["UR", "Urbanización (UR)"], ["CIRCUNVALAR", "Circunvalar"],
+  ["ANILLO", "Anillo"], ["AUTOPISTA", "Autopista"], ["CARRETERA", "Carretera"], ["BARRIO", "Barrio"], ["VD", "Vereda (VD)"], ["PARCELA", "Parcelación (PARCELA)"],
+  ["BATALLÓN", "Batallón"], ["VÍA", "Vía"], ["HACIENDA", "Hacienda"], ["FINCA", "Finca"], ["CALLEJÓN", "Callejón"]];
+const CUADRANTES = ["ESTE", "NORTE", "OESTE", "SUR"];
+const VECINA_M = 80;   // supuesto: hasta qué distancia una dirección ya confirmada se sugiere
+
+const armarDireccion = (f) => [[f.dirTipo, (f.dirNumero || "").toUpperCase(), f.dirCuad].filter(Boolean).join(" "), f.dirPlaca ? "# " + f.dirPlaca : ""].filter(Boolean).join(" ");
+
+// La dirección ya confirmada del elemento más cercano (misma calle, por lo general)
+function direccionVecina(e) {
+  let mejor = null;
+  vivos(datos.elementos).forEach((o) => {
+    if (o.id === e.id || !o.encuesta?.dirTipo || !o.encuesta?.dirNumero) return;
+    const d = metros(e, o);
+    if (d <= VECINA_M && (!mejor || d < mejor.d)) mejor = { o, d };
+  });
+  return mejor;
+}
+
+function bloqueDireccion(f) {
+  const sel = (k, titulo, opciones) => `<div class="campo"><label>${titulo} <span class="tag">opcional</span></label><select data-sel="${k}"><option value="">—</option>` +
+    opciones.map(([v, t]) => `<option value="${v}"${f[k] === v ? " selected" : ""}>${t}</option>`).join("") + "</select></div>";
+  const txt = (k, titulo) => `<div class="campo"><label>${titulo} <span class="tag">opcional</span></label><input type="text" data-t="${k}" value="${(f[k] || "").replace(/"/g, "&quot;")}"></div>`;
+  return `<div class="sec-t">Dirección (opcional)</div>` +
+    (enc.sugerida ? `<div class="bloque">Sugerida por el elemento ${enc.sugerida.id} (a ${Math.round(enc.sugerida.d)} m). Confirma o corrige; la placa la escribes tú.</div>` : "") +
+    sel("dirTipo", "Tipo de vía", VIAS) + txt("dirNumero", "Número de la vía") + sel("dirCuad", "Cuadrante", CUADRANTES.map((c) => [c, c])) + txt("dirPlaca", "Placa (por ejemplo 57-30)") +
+    `<div class="bloque">Dirección: <b id="dirVista">${armarDireccion(f) || "—"}</b></div>`;
+}
+
 const normal = (t) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 let enc = null;   // {id, f, errores}
 
@@ -596,7 +627,7 @@ function precargar(f) {
 function nuevaEncuesta() {
   return { obra: "", estructura: "", trf: "No", material: "", altura: "", carga: "", pacvi: "", pacviCodigo: "", propietario: "", propietarioOtro: "",
     estado: "", alumbrado: "", tipoPoste: "", maniobra: "No", trfCodigo: "", trfCodigoValor: "", ocupacion: "", continuidad: "", finRed: "",
-    cruceta: "", crucetaTipo: "", bajante: "", activos: "", pasivos: "", empalmes: "", reservas: "", direccion: "", observaciones: "" };
+    cruceta: "", crucetaTipo: "", bajante: "", activos: "", pasivos: "", empalmes: "", reservas: "", direccion: "", dirTipo: "", dirNumero: "", dirCuad: "", dirPlaca: "", observaciones: "" };
 }
 
 function validarPoste(f) {
@@ -627,6 +658,11 @@ function validarPoste(f) {
 function abrirEncuesta(e, nuevo) {
   enc = { id: e.id, f: { ...nuevaEncuesta(), ...(e.encuesta || {}) }, mal: {}, buscar: "", nuevo: !!nuevo };
   const g = enc.f;
+  const e0 = elemento(e.id);
+  if (!g.dirTipo && !g.dirNumero && !g.dirPlaca) {
+    const v = direccionVecina(e0);
+    if (v) { Object.assign(g, { dirTipo: v.o.encuesta.dirTipo, dirNumero: v.o.encuesta.dirNumero, dirCuad: v.o.encuesta.dirCuad || "" }); enc.sugerida = { id: numeroId(v.o), d: v.d }; }
+  }
   if (!g.estructuraSel && g.estructura) g.estructuraSel = g.estructura === "concreto" && g.altura && g.carga ? `concreto|${g.altura}|${g.carga}` : g.estructura;
   if (g.estructura === "concreto") { g.preAltura = g.preAltura || g.altura; g.preCarga = g.preCarga || g.carga; }
   cerrarFicha();
@@ -699,7 +735,7 @@ function pintarEncuesta() {
 
   }
   h += `<div class="sec-t">Otros</div>`;
-  h += campo("direccion", "DIRECCIÓN", "opcional por ahora (prototipo: texto; la app real la arma por partes)");
+  h += bloqueDireccion(f);
   h += `<div class="campo"><label>OBSERVACIONES <span class="tag">opcional</span></label><textarea rows="3" data-t="observaciones">${f.observaciones}</textarea>` +
     `<button class="sec" id="btnDictar" style="margin-top:6px;width:100%">${escucha ? "⏹ Parar el dictado" : "🎤 Dictar con la voz"}</button><div class="nota" id="notaDictado"></div></div>`;
   h += `<div class="nota">Fotos: aún no están en el prototipo.</div>`;
@@ -714,7 +750,8 @@ function pintarEncuesta() {
     delete mal[b.dataset.k];
     pintarEncuesta();
   }));
-  cuerpo.querySelectorAll("[data-t]").forEach((i) => (i.oninput = () => { f[i.dataset.t] = i.value; delete mal[i.dataset.t]; if (i.dataset.t === "ocupacion") f.tocoOcupacion = true; if (["altura", "carga"].includes(i.dataset.t)) $("encBody").querySelector(".bloque b").textContent = bloqueDe(f) === "NO_EXISTE" ? "⚠ no existe esa combinación" : bloqueDe(f) || "—"; }));
+  cuerpo.querySelectorAll("[data-t]").forEach((i) => (i.oninput = () => { f[i.dataset.t] = i.value; delete mal[i.dataset.t]; if (i.dataset.t === "ocupacion") f.tocoOcupacion = true; if (i.dataset.t.startsWith("dir")) $("dirVista").textContent = armarDireccion(f) || "—"; if (["altura", "carga"].includes(i.dataset.t)) $("encBody").querySelector(".bloque b").textContent = bloqueDe(f) === "NO_EXISTE" ? "⚠ no existe esa combinación" : bloqueDe(f) || "—"; }));
+  cuerpo.querySelectorAll("[data-sel]").forEach((x) => (x.onchange = () => { f[x.dataset.sel] = x.value; $("dirVista").textContent = armarDireccion(f) || "—"; }));
   $("btnDictar").onclick = dictar;
   const sel = $("selEstructura");
   if (sel) sel.onchange = () => {
@@ -769,9 +806,10 @@ function guardarEncuesta() {
   const { id } = enc;
   let respuestas = { ...enc.f, bloque: bloqueDe(enc.f), t: Date.now() };
   ["tocoOcupacion", "preAltura", "preCarga"].forEach((k) => delete respuestas[k]);
+  respuestas.direccion = armarDireccion(respuestas) || respuestas.direccion;
   if (respuestas.obra === "proyectado") {   // en proyectado solo cuenta el propietario; lo demás queda vacío
-    const { obra, bloque, t, material, altura, carga, ocupacion, propietario, propietarioOtro, direccion, observaciones } = respuestas;
-    respuestas = { obra, bloque, t, material, altura, carga, ocupacion, propietario, propietarioOtro, direccion, observaciones };
+    const { obra, bloque, t, material, altura, carga, ocupacion, propietario, propietarioOtro, direccion, dirTipo, dirNumero, dirCuad, dirPlaca, observaciones } = respuestas;
+    respuestas = { obra, bloque, t, material, altura, carga, ocupacion, propietario, propietarioOtro, direccion, dirTipo, dirNumero, dirCuad, dirPlaca, observaciones };
   }
   const nuevo = enc.nuevo;
   $("encuesta").hidden = true;
@@ -793,7 +831,7 @@ function resumenEncuesta(e) {
   if (r.obra === "proyectado") return `<div class="resumen"><div><span>Bloque</span><b>${r.bloque}</b></div><div><span>Propietario</span><b>${r.propietario === "OTRO" ? "OTRO: " + r.propietarioOtro : r.propietario}</b></div><div><span>Dirección</span><b>${r.direccion || "—"}</b></div></div><button id="fEncuesta">Editar encuesta</button>`;
   const filas = [["Bloque", r.bloque], ["Propietario", r.propietario === "OTRO" ? "OTRO: " + r.propietarioOtro : r.propietario], ["Altura / carga", `${r.altura} m / ${r.carga} kgf`],
     ["PACVI", r.pacvi === "Código" ? r.pacviCodigo : "NV"], ["Estado", r.estado || "—"], ["Tipo", r.tipoPoste], ["Ocupación", r.ocupacion + " %"],
-    ["Cruceta", r.cruceta === "Sí" ? r.crucetaTipo : "No"], ["Tubo bajante", r.bajante]];
+    ["Dirección", r.direccion || "—"], ["Cruceta", r.cruceta === "Sí" ? r.crucetaTipo : "No"], ["Tubo bajante", r.bajante]];
   return `<div class="resumen">${filas.map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join("")}</div><button id="fEncuesta">Editar encuesta</button>`;
 }
 
@@ -1264,7 +1302,11 @@ function buscar() {
   const m = q.replace(/\s+/g, "").match(/^(?:id)?(\d+)$/i);
   const cosa = m && [...vivos(datos.elementos).map((e) => ({ id: e.id, esid: e.esid, p: e })), ...vivos(datos.predios).map((x) => ({ id: x.id, esid: x.esid, p: x.centro }))]
     .find((c) => c.esid === "ID" + m[1]);
-  if (!cosa) { res.innerHTML = '<div class="nota">No encontré ese ID-ESURVEY (por ejemplo ID5). También puedes escribir una coordenada.</div>'; return; }
+  if (!cosa) {
+    const ids = [...vivos(datos.elementos), ...vivos(datos.predios)].map(numeroId).slice(-6);
+    res.innerHTML = '<div class="nota">No encontré ese ID-ESURVEY. ' + (ids.length ? "Los últimos que hay: " + ids.join(", ") + "." : "Todavía no hay elementos con ID.") + " También puedes escribir una coordenada.</div>";
+    return;
+  }
   redibujar([cosa.id]);
   setTimeout(() => redibujar(), 8000);
   irA(cosa.p, cosa.id);
