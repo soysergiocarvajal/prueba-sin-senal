@@ -174,7 +174,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 17</div>
+    <div class="nota">Prototipo 18</div>
   </div>
 </div>
 
@@ -571,7 +571,11 @@ const VIAS = [["CL", "Calle (CL)"], ["CR", "Carrera (CR)"], ["KR", "Carrera (KR)
 const CUADRANTES = ["ESTE", "NORTE", "OESTE", "SUR"];
 const VECINA_M = 80;   // supuesto: hasta qué distancia una dirección ya confirmada se sugiere
 
-const armarDireccion = (f) => [[f.dirTipo, (f.dirNumero || "").toUpperCase(), f.dirCuad].filter(Boolean).join(" "), f.dirPlaca ? "# " + f.dirPlaca : ""].filter(Boolean).join(" ");
+const armarVia = (f) => [f.dirTipo, (f.dirNumero || "").toUpperCase(), f.dirCuad].filter(Boolean).join(" ");
+const armarDireccion = (f) => {
+  const placa = [f.dirCruce, f.dirPlaca].filter(Boolean).join("-");
+  return [armarVia(f), placa ? "# " + placa : ""].filter(Boolean).join(" ");
+};
 
 // La dirección ya confirmada del elemento más cercano (misma calle, por lo general)
 function direccionVecina(e) {
@@ -584,14 +588,187 @@ function direccionVecina(e) {
   return mejor;
 }
 
-function bloqueDireccion(f) {
-  const sel = (k, titulo, opciones) => `<div class="campo"><label>${titulo} <span class="tag">opcional</span></label><select data-sel="${k}"><option value="">—</option>` +
+// ---------- Dirección calculada con las calles de OpenStreetMap ----------
+// Mismo método de scripts/prueba_direcciones.py: vía más cercana, cruce anterior en la numeración y metros hasta él.
+const PATRON_VIA = /^(?:Avenida )?(Calle|Carrera|Diagonal|Transversal|Circular) (\d+)([A-Z]{0,3})( Sur)?$/;
+const SIGLAS_VIA = { Calle: "CL", Carrera: "CR", Diagonal: "DG", Transversal: "TR", Circular: "CIR" };
+const FAMILIA_VIA = { CL: "calle", DG: "calle", CIR: "calle", CR: "carrera", TR: "carrera" };
+const CRUCE_M = 14, ALCANCE_M = 300, LATERAL_M = 45, LADO_M = 12;
+const SERVIDORES_OSM = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
+let cacheCalles = [];
+try { cacheCalles = JSON.parse(localStorage.getItem("callesOSM") || "[]"); } catch (e) { cacheCalles = []; }
+
+// Calles de OpenStreetMap alrededor de un punto; se guardan en el celular para usarlas sin señal
+async function callesCerca(p) {
+  const hit = cacheCalles.find((c) => metros(c, p) < 350);
+  if (hit) return hit.ways;
+  const q = `[out:json][timeout:25];(way["highway"]["name"](around:700,${p.lat},${p.lng});way["highway"]["alt_name"](around:700,${p.lat},${p.lng}););out geom;`;
+  for (const url of SERVIDORES_OSM) {
+    try {
+      const ctl = new AbortController();
+      const reloj = setTimeout(() => ctl.abort(), 20000);
+      const r = await fetch(url, { method: "POST", body: "data=" + encodeURIComponent(q), headers: { "Content-Type": "application/x-www-form-urlencoded" }, signal: ctl.signal });
+      clearTimeout(reloj);
+      if (!r.ok) continue;
+      const j = await r.json();
+      const ways = j.elements.filter((e) => e.type === "way" && e.geometry)
+        .map((e) => ({ n: [e.tags?.name, e.tags?.alt_name].filter(Boolean).join(";"), g: e.geometry.map((x) => [x.lat, x.lon]) }));
+      cacheCalles = [...cacheCalles, { lat: p.lat, lng: p.lng, ways }].slice(-6);
+      try { localStorage.setItem("callesOSM", JSON.stringify(cacheCalles)); } catch (e) { cacheCalles = cacheCalles.slice(-1); }
+      return ways;
+    } catch (e) { /* prueba con el otro servidor */ }
+  }
+  return null;
+}
+
+// Geometría plana en metros, con el punto en (0, 0)
+function enMetros(ways, p0) {
+  const k = Math.cos(p0.lat * Math.PI / 180) * 111320;
+  const vias = new Map();
+  ways.forEach((w) => {
+    const claves = new Set();
+    w.n.split(";").forEach((t) => {
+      const m = PATRON_VIA.exec(t.trim());
+      if (m) claves.add(`${SIGLAS_VIA[m[1]]}|${+m[2]}|${m[3]}|${m[4] ? 1 : 0}`);
+    });
+    const linea = w.g.map(([la, lo]) => [(lo - p0.lng) * k, (la - p0.lat) * 110540]);
+    claves.forEach((c) => {
+      if (!vias.has(c)) { const [tipo, numero, letras, sur] = c.split("|"); vias.set(c, { clave: c, tipo, numero: +numero, letras, sur: sur === "1", lineas: [] }); }
+      vias.get(c).lineas.push(linea);
+    });
+  });
+  return vias;
+}
+
+function aSegmento(px, py, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const t = Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+  return { d: Math.hypot(px - a[0] - t * dx, py - a[1] - t * dy), t };
+}
+function distLineas(lineas, px, py) {
+  let m = Infinity;
+  lineas.forEach((l) => l.slice(1).forEach((b, i) => { const { d } = aSegmento(px, py, l[i], b); if (d < m) m = d; }));
+  return m;
+}
+const largoLinea = (l) => l.slice(1).reduce((t, b, i) => t + Math.hypot(b[0] - l[i][0], b[1] - l[i][1]), 0);
+function interpolar(l, s) {
+  let resto = Math.max(0, s);
+  for (let i = 1; i < l.length; i++) {
+    const d = Math.hypot(l[i][0] - l[i - 1][0], l[i][1] - l[i - 1][1]);
+    if (resto <= d) { const t = d ? resto / d : 0; return [l[i - 1][0] + t * (l[i][0] - l[i - 1][0]), l[i - 1][1] + t * (l[i][1] - l[i - 1][1])]; }
+    resto -= d;
+  }
+  return l[l.length - 1];
+}
+function muestras(lineas, paso) {
+  const out = [];
+  lineas.forEach((l) => l.slice(1).forEach((b, i) => {
+    const a = l[i], d = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(d / paso));
+    for (let j = 0; j <= n; j++) out.push([a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n]);
+  }));
+  return out;
+}
+
+// Devuelve {principal, cruce, metros} o null
+function calcularVia(vias) {
+  let principal = null, mejor = Infinity;
+  vias.forEach((v) => { const d = distLineas(v.lineas, 0, 0); if (d < mejor) { mejor = d; principal = v; } });
+  if (!principal) return null;
+  // pie del punto sobre la vía y dirección de la vía en ese sitio
+  let linea = null, dl = Infinity, sPie = 0;
+  principal.lineas.forEach((l) => {
+    let acum = 0;
+    l.slice(1).forEach((b, i) => {
+      const a = l[i], largoSeg = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const { d, t } = aSegmento(0, 0, a, b);
+      if (d < dl) { dl = d; linea = l; sPie = acum + t * largoSeg; }
+      acum += largoSeg;
+    });
+  });
+  const pie = interpolar(linea, sPie);
+  const a = interpolar(linea, Math.max(sPie - 8, 0)), b = interpolar(linea, Math.min(sPie + 8, largoLinea(linea)));
+  const largoV = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  const ux = (b[0] - a[0]) / largoV, uy = (b[1] - a[1]) / largoV;
+  const signo = -(0 - pie[0]) * uy + (0 - pie[1]) * ux > 0 ? 1 : -1;
+  const cruces = [];
+  vias.forEach((otra) => {
+    if (FAMILIA_VIA[otra.tipo] === FAMILIA_VIA[principal.tipo]) return;
+    const mu = muestras(otra.lineas, 2);
+    const zona = mu.filter((q) => distLineas(principal.lineas, q[0], q[1]) <= CRUCE_M);
+    if (!zona.length) return;
+    const x = zona.reduce((m, q) => (Math.hypot(q[0] - pie[0], q[1] - pie[1]) < Math.hypot(m[0] - pie[0], m[1] - pie[1]) ? q : m));
+    // una calle que termina en la vía solo cuenta del lado al que llega
+    const cerca = mu.filter((q) => Math.hypot(q[0] - x[0], q[1] - x[1]) <= 35);
+    if (!cerca.some((q) => signo * (-(q[0] - pie[0]) * uy + (q[1] - pie[1]) * ux) > LADO_M)) return;
+    const alLargo = (x[0] - pie[0]) * ux + (x[1] - pie[1]) * uy;
+    const lateral = Math.abs(-(x[0] - pie[0]) * uy + (x[1] - pie[1]) * ux);
+    if (Math.abs(alLargo) <= ALCANCE_M && lateral <= LATERAL_M) cruces.push({ s: alLargo, via: otra });
+  });
+  const antes = cruces.filter((c) => c.s <= 0).sort((p, q) => q.s - p.s)[0];
+  const despues = cruces.filter((c) => c.s > 0).sort((p, q) => p.s - q.s)[0];
+  const lados = [antes, despues].filter(Boolean);
+  if (!lados.length) return null;
+  // la generadora es el cruce de número menor de los dos que encierran el punto
+  const g = lados.sort((p, q) => p.via.numero - q.via.numero || (p.via.letras < q.via.letras ? -1 : p.via.letras > q.via.letras ? 1 : 0))[0];
+  return { principal, cruce: g.via, metros: Math.round(Math.abs(g.s)) };
+}
+
+async function sugerirDireccion(e) {
+  const mio = enc;
+  const f = enc.f;
+  enc.dirEstado = "calculando";
+  pintarDireccion();
+  let motivo = "";
+  let ways = null;
+  try { ways = await callesCerca(e); } catch (x) { ways = null; }
+  if (enc !== mio) return;
+  if (!ways) motivo = "No se pudieron traer las calles del mapa (¿sin señal?).";
+  else {
+    const r = calcularVia(enMetros(ways, e));
+    if (r) {
+      Object.assign(f, { dirTipo: r.principal.tipo, dirNumero: r.principal.numero + r.principal.letras, dirCuad: r.principal.sur ? "SUR" : "", dirCruce: r.cruce.numero + r.cruce.letras + (r.cruce.sur ? " SUR" : "") });
+      enc.dirEstado = "ok";
+      enc.dirMetros = r.metros;
+      return pintarDireccion();
+    }
+    motivo = "No encontré calles con nomenclatura (Calle 5 Sur, Carrera 53…) cerca de este punto.";
+  }
+  enc.dirEstado = "fallo";
+  enc.dirMotivo = motivo;
+  const v = direccionVecina(elemento(enc.id));
+  if (v && !f.dirTipo) {
+    Object.assign(f, { dirTipo: v.o.encuesta.dirTipo, dirNumero: v.o.encuesta.dirNumero, dirCuad: v.o.encuesta.dirCuad || "", dirCruce: "" });
+    enc.sugerida = { id: numeroId(v.o), d: v.d };
+  }
+  pintarDireccion();
+}
+
+function pintarDireccion() {
+  const cont = $("bloqueDir");
+  if (!cont || !enc) return;
+  const f = enc.f;
+  let estado = "";
+  if (enc.dirEstado === "calculando") estado = '<div class="bloque">Calculando la vía y el cruce con las calles del mapa…</div>';
+  else if (enc.dirEstado === "ok") estado = `<div class="bloque" style="background:#e8f5e9">Vía: <b>${armarVia(f)}</b> · Cruce: <b>${f.dirCruce || "—"}</b> <span class="tag">(el cruce queda a unos ${enc.dirMetros} m)</span></div>`;
+  else if (enc.dirEstado === "fallo") {
+    estado = `<div class="errores">${enc.dirMotivo} ` + (enc.sugerida ? `Se usó la vía del elemento ${enc.sugerida.id} (a ${Math.round(enc.sugerida.d)} m); revisa el cruce.` : "Escribe la vía a mano o toca «Calcular de nuevo».") + "</div>" +
+      (f.dirTipo ? `<div class="bloque">Vía: <b>${armarVia(f)}</b></div>` : "");
+  }
+  const sel = (k, titulo, opciones) => `<div class="campo"><label>${titulo}</label><select data-d="${k}"><option value="">—</option>` +
     opciones.map(([v, t]) => `<option value="${v}"${f[k] === v ? " selected" : ""}>${t}</option>`).join("") + "</select></div>";
-  const txt = (k, titulo) => `<div class="campo"><label>${titulo} <span class="tag">opcional</span></label><input type="text" data-t="${k}" value="${(f[k] || "").replace(/"/g, "&quot;")}"></div>`;
-  return `<div class="sec-t">Dirección (opcional)</div>` +
-    (enc.sugerida ? `<div class="bloque">Sugerida por el elemento ${enc.sugerida.id} (a ${Math.round(enc.sugerida.d)} m). Confirma o corrige; la placa la escribes tú.</div>` : "") +
-    sel("dirTipo", "Tipo de vía", VIAS) + txt("dirNumero", "Número de la vía") + sel("dirCuad", "Cuadrante", CUADRANTES.map((c) => [c, c])) + txt("dirPlaca", "Placa (por ejemplo 57-30)") +
-    `<div class="bloque">Dirección: <b id="dirVista">${armarDireccion(f) || "—"}</b></div>`;
+  const txt = (k, titulo, extra = "") => `<div class="campo"><label>${titulo}</label><input type="text" ${extra} data-d="${k}" value="${(f[k] || "").replace(/"/g, "&quot;")}"></div>`;
+  cont.innerHTML = `<div class="sec-t">Dirección (opcional)</div>` + estado +
+    txt("dirPlaca", 'Número de la placa <span class="tag">lo que dice la puerta, por ejemplo 21</span>', 'inputmode="numeric"') +
+    `<div class="bloque">Dirección: <b id="dirVista">${armarDireccion(f) || "—"}</b></div>` +
+    `<div style="display:flex;gap:6px"><button class="sec" id="btnRecalc" style="flex:1">Calcular de nuevo</button><button class="sec" id="btnManual" style="flex:1">${enc.manual ? "Ocultar" : "Corregir la vía"}</button></div>` +
+    (enc.manual ? sel("dirTipo", "Tipo de vía", VIAS) + txt("dirNumero", "Número de la vía") + sel("dirCuad", "Cuadrante", CUADRANTES.map((c) => [c, c])) + txt("dirCruce", "Cruce (número de la calle o carrera que cruza)") : "");
+  cont.querySelectorAll("[data-d]").forEach((x) => {
+    const poner = () => { f[x.dataset.d] = x.value; $("dirVista").textContent = armarDireccion(f) || "—"; };
+    x.oninput = poner;
+    x.onchange = poner;
+  });
+  $("btnRecalc").onclick = () => sugerirDireccion(elemento(enc.id));
+  $("btnManual").onclick = () => { enc.manual = !enc.manual; pintarDireccion(); };
 }
 
 const normal = (t) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -627,7 +804,7 @@ function precargar(f) {
 function nuevaEncuesta() {
   return { obra: "", estructura: "", trf: "No", material: "", altura: "", carga: "", pacvi: "", pacviCodigo: "", propietario: "", propietarioOtro: "",
     estado: "", alumbrado: "", tipoPoste: "", maniobra: "No", trfCodigo: "", trfCodigoValor: "", ocupacion: "", continuidad: "", finRed: "",
-    cruceta: "", crucetaTipo: "", bajante: "", activos: "", pasivos: "", empalmes: "", reservas: "", direccion: "", dirTipo: "", dirNumero: "", dirCuad: "", dirPlaca: "", observaciones: "" };
+    cruceta: "", crucetaTipo: "", bajante: "", activos: "", pasivos: "", empalmes: "", reservas: "", direccion: "", dirTipo: "", dirNumero: "", dirCuad: "", dirCruce: "", dirPlaca: "", observaciones: "" };
 }
 
 function validarPoste(f) {
@@ -659,10 +836,6 @@ function abrirEncuesta(e, nuevo) {
   enc = { id: e.id, f: { ...nuevaEncuesta(), ...(e.encuesta || {}) }, mal: {}, buscar: "", nuevo: !!nuevo };
   const g = enc.f;
   const e0 = elemento(e.id);
-  if (!g.dirTipo && !g.dirNumero && !g.dirPlaca) {
-    const v = direccionVecina(e0);
-    if (v) { Object.assign(g, { dirTipo: v.o.encuesta.dirTipo, dirNumero: v.o.encuesta.dirNumero, dirCuad: v.o.encuesta.dirCuad || "" }); enc.sugerida = { id: numeroId(v.o), d: v.d }; }
-  }
   if (!g.estructuraSel && g.estructura) g.estructuraSel = g.estructura === "concreto" && g.altura && g.carga ? `concreto|${g.altura}|${g.carga}` : g.estructura;
   if (g.estructura === "concreto") { g.preAltura = g.preAltura || g.altura; g.preCarga = g.preCarga || g.carga; }
   cerrarFicha();
@@ -670,6 +843,7 @@ function abrirEncuesta(e, nuevo) {
   $("encCancelar").textContent = nuevo ? "No sembrar" : "Cancelar";
   $("encuesta").hidden = false;
   pintarEncuesta();
+  if (!g.dirTipo && !g.dirNumero && !g.dirPlaca) sugerirDireccion(e0);
 }
 
 function pintarEncuesta() {
@@ -735,13 +909,14 @@ function pintarEncuesta() {
 
   }
   h += `<div class="sec-t">Otros</div>`;
-  h += bloqueDireccion(f);
+  h += '<div id="bloqueDir"></div>';
   h += `<div class="campo"><label>OBSERVACIONES <span class="tag">opcional</span></label><textarea rows="3" data-t="observaciones">${f.observaciones}</textarea>` +
     `<button class="sec" id="btnDictar" style="margin-top:6px;width:100%">${escucha ? "⏹ Parar el dictado" : "🎤 Dictar con la voz"}</button><div class="nota" id="notaDictado"></div></div>`;
   h += `<div class="nota">Fotos: aún no están en el prototipo.</div>`;
 
   const y = $("encBody").scrollTop;
   $("encBody").innerHTML = h;
+  pintarDireccion();
   $("encBody").scrollTop = y;
   const cuerpo = $("encBody");
   cuerpo.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => {
@@ -750,9 +925,8 @@ function pintarEncuesta() {
     delete mal[b.dataset.k];
     pintarEncuesta();
   }));
-  cuerpo.querySelectorAll("[data-t]").forEach((i) => (i.oninput = () => { f[i.dataset.t] = i.value; delete mal[i.dataset.t]; if (i.dataset.t === "ocupacion") f.tocoOcupacion = true; if (i.dataset.t.startsWith("dir")) $("dirVista").textContent = armarDireccion(f) || "—"; if (["altura", "carga"].includes(i.dataset.t)) $("encBody").querySelector(".bloque b").textContent = bloqueDe(f) === "NO_EXISTE" ? "⚠ no existe esa combinación" : bloqueDe(f) || "—"; }));
-  cuerpo.querySelectorAll("[data-sel]").forEach((x) => (x.onchange = () => { f[x.dataset.sel] = x.value; $("dirVista").textContent = armarDireccion(f) || "—"; }));
-  $("btnDictar").onclick = dictar;
+  cuerpo.querySelectorAll("[data-t]").forEach((i) => (i.oninput = () => { f[i.dataset.t] = i.value; delete mal[i.dataset.t]; if (i.dataset.t === "ocupacion") f.tocoOcupacion = true; if (["altura", "carga"].includes(i.dataset.t)) $("encBody").querySelector(".bloque b").textContent = bloqueDe(f) === "NO_EXISTE" ? "⚠ no existe esa combinación" : bloqueDe(f) || "—"; }));
+    $("btnDictar").onclick = dictar;
   const sel = $("selEstructura");
   if (sel) sel.onchange = () => {
     const [base, a, c] = sel.value.split("|");
@@ -808,8 +982,8 @@ function guardarEncuesta() {
   ["tocoOcupacion", "preAltura", "preCarga"].forEach((k) => delete respuestas[k]);
   respuestas.direccion = armarDireccion(respuestas) || respuestas.direccion;
   if (respuestas.obra === "proyectado") {   // en proyectado solo cuenta el propietario; lo demás queda vacío
-    const { obra, bloque, t, material, altura, carga, ocupacion, propietario, propietarioOtro, direccion, dirTipo, dirNumero, dirCuad, dirPlaca, observaciones } = respuestas;
-    respuestas = { obra, bloque, t, material, altura, carga, ocupacion, propietario, propietarioOtro, direccion, dirTipo, dirNumero, dirCuad, dirPlaca, observaciones };
+    const { obra, bloque, t, material, altura, carga, ocupacion, propietario, propietarioOtro, direccion, dirTipo, dirNumero, dirCuad, dirCruce, dirPlaca, observaciones } = respuestas;
+    respuestas = { obra, bloque, t, material, altura, carga, ocupacion, propietario, propietarioOtro, direccion, dirTipo, dirNumero, dirCuad, dirCruce, dirPlaca, observaciones };
   }
   const nuevo = enc.nuevo;
   $("encuesta").hidden = true;
