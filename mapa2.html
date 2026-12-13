@@ -51,6 +51,8 @@
   #ficha .botones { display:flex; gap:6px; margin-top:10px; }
   #ficha .botones button { flex:1; }
   #ficha ul { margin:6px 0; padding-left:18px; }
+  #ficha .vecina { display:flex; align-items:center; gap:8px; width:100%; margin:4px 0; text-align:left; font-size:14px; }
+  .vecina svg { flex:none; background:#2b2e33; border-radius:4px; }
 </style>
 </head>
 <body>
@@ -137,7 +139,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 4</div>
+    <div class="nota">Prototipo 5</div>
   </div>
 </div>
 
@@ -293,6 +295,17 @@ function tramos(puntos, tipo) {
   return lista;
 }
 
+// Cada tramo (de poste a poste, cámara a cámara…) es una línea independiente
+function separarLinea(puntos, tipo, t) {
+  return tramos(puntos, tipo).map((x, i) => ({ id: "L" + t + "-" + Math.random().toString(36).slice(2, 7) + i, puntos: x.puntos, tipo, t }));
+}
+// Las líneas guardadas con el prototipo anterior se separan al abrir
+datos.lineas = datos.lineas.flatMap((l) => {
+  if (tramos(l.puntos, l.tipo).length < 2) return [l];
+  return separarLinea(l.puntos, l.tipo, l.t || Date.now()).map((x) => (l.eliminado ? { ...x, eliminado: true } : x));
+});
+guardar();
+
 // ---------- Dibujo ----------
 function poner(objeto) { pintados.push(objeto); return objeto; }
 
@@ -353,6 +366,7 @@ function redibujar(marcados = []) {
   });
 
   vivos(datos.lineas).forEach((l) => {
+    if (marcados.includes(l.id)) poner(new google.maps.Polyline({ map: mapa, path: l.puntos, strokeColor: "#ffeb3b", strokeWeight: 14, strokeOpacity: 0.8, clickable: false, zIndex: 2 }));
     trazarTramos(l.puntos, l.tipo, false, tocable ? () => fichaLinea(l) : null).forEach(poner);
   });
 
@@ -376,7 +390,11 @@ function contar() {
 }
 
 // ---------- Fichas: ver y eliminar ----------
-const cerrarFicha = () => { $("ficha").hidden = true; };
+const cerrarFicha = () => {
+  if ($("ficha").hidden) return;
+  $("ficha").hidden = true;
+  if (mapa) redibujar();
+};
 
 function abrirFicha(html) {
   cerrarMenu();
@@ -401,17 +419,42 @@ function eliminarCosa(cosa, clave) {
   avisar("Eliminado, junto con sus líneas. Con ↶ lo recuperas.");
 }
 
-function fichaElemento(e) {
-  const corregido = e.gps ? `corregido ${metros(e.gps, e).toFixed(1)} m desde el GPS (±${Math.round(e.gps.precision)} m)` : "sin GPS";
-  fichaCon(`${TIPOS[e.tipo].nombre} ${nombre(e)}`, `<div class="nota">${e.lat.toFixed(6)}, ${e.lng.toFixed(6)} · ${corregido}</div>`,
-    () => eliminarCosa(e, "el"));
+const claseLinea = (l) => tramos(l.puntos, l.tipo)[0].clase;
+
+// Lista de las líneas que llegan a un elemento o predio, para escoger una aunque sea muy corta
+function conectadas(clave, id) {
+  const lista = vivos(datos.lineas).filter((l) => l.puntos.some((p) => p[clave] === id));
+  if (!lista.length) return '<div class="nota">Sin líneas conectadas.</div>';
+  return '<div class="nota">Líneas conectadas (toca una para verla):</div>' + lista.map((l) => {
+    const otro = [l.puntos[0], l.puntos[l.puntos.length - 1]].find((p) => p[clave] !== id) || {};
+    const destino = otro.el ? nombre(elemento(otro.el)) : otro.pr ? "Pr" + predio(otro.pr).numero : "punto libre";
+    return `<button class="sec vecina" data-id="${l.id}">${muestra(claseLinea(l))} ${LINEAS[claseLinea(l)].nombre} a ${destino} · ${largo(l.puntos).toFixed(1)} m</button>`;
+  }).join("");
 }
 
-const fichaPredio = (p) => fichaCon(`Predio Pr${p.numero}`, `<div class="nota">${p.vertices.length} vértices</div>`, () => eliminarCosa(p, "pr"));
+function enlazarConectadas() {
+  $("ficha").querySelectorAll(".vecina").forEach((b) => {
+    b.onclick = () => fichaLinea(datos.lineas.find((l) => l.id === b.dataset.id));
+  });
+}
+
+function fichaElemento(e) {
+  const corregido = e.gps ? `corregido ${metros(e.gps, e).toFixed(1)} m desde el GPS (±${Math.round(e.gps.precision)} m)` : "sin GPS";
+  fichaCon(`${TIPOS[e.tipo].nombre} ${nombre(e)}`, `<div class="nota">${e.lat.toFixed(6)}, ${e.lng.toFixed(6)} · ${corregido}</div>` + conectadas("el", e.id),
+    () => eliminarCosa(e, "el"));
+  enlazarConectadas();
+}
+
+function fichaPredio(p) {
+  fichaCon(`Predio Pr${p.numero}`, `<div class="nota">${p.vertices.length} vértices</div>` + conectadas("pr", p.id), () => eliminarCosa(p, "pr"));
+  enlazarConectadas();
+}
 
 function fichaLinea(l) {
   const clases = [...new Set(tramos(l.puntos, l.tipo).map((t) => LINEAS[t.clase].nombre))].join(", ");
-  fichaCon(`Línea de ${largo(l.puntos).toFixed(1)} m`,
+  redibujar([l.id]);
+  const [a, b] = [l.puntos[0], l.puntos[l.puntos.length - 1]].map((p) => (p.el ? nombre(elemento(p.el)) : p.pr ? "Pr" + predio(p.pr).numero : "punto libre"));
+  fichaCon(`Tramo ${a} – ${b} · ${largo(l.puntos).toFixed(1)} m`,
     `<div class="nota">${clases}${l.tipo ? " (la escogiste tú)" : " (según la regla)"}</div><select id="fTipo">${opcionesLinea()}</select>`,
     () => { cambiar(() => { datos.lineas.find((x) => x.id === l.id).eliminado = true; }); avisar("Línea eliminada. Con ↶ la recuperas."); });
   $("fTipo").value = l.tipo || "";
@@ -655,10 +698,11 @@ function guardarTrazo() {
   }
   const tipo = $("selLinea").value || null;
   if (tramos(trazo, tipo).some((t) => t.clase === "sin")) return avisar("La app no sabe qué línea es. Escógela en «Tipo de línea».", true);
-  const linea = { id: "L" + Date.now(), puntos: trazo.slice(), tipo, t: Date.now() };
-  cambiar(() => datos.lineas.push(linea));
+  const nuevas = separarLinea(trazo.slice(), tipo, Date.now());
+  const total = largo(trazo);
+  cambiar(() => datos.lineas.push(...nuevas));
   reiniciarTrazo();
-  avisar(`Línea guardada: ${largo(linea.puntos).toFixed(1)} m`);
+  avisar(nuevas.length > 1 ? `${nuevas.length} tramos guardados: ${total.toFixed(1)} m` : `Tramo guardado: ${total.toFixed(1)} m`);
 }
 
 // Distancia de un punto a un lado del contorno, en metros
@@ -716,7 +760,7 @@ function iniciarMapa() {
   mapa = new google.maps.Map($("mapa"), {
     center: ultimo ? { lat: ultimo.lat, lng: ultimo.lng } : { lat: 6.2054, lng: -75.5876 },
     zoom: 20,
-    maxZoom: 22,
+    maxZoom: 24,
     isFractionalZoomEnabled: true,
     disableDefaultUI: true,
     clickableIcons: false,
