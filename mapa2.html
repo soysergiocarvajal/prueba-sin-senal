@@ -169,7 +169,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 10</div>
+    <div class="nota">Prototipo 11</div>
   </div>
 </div>
 
@@ -571,7 +571,7 @@ function precargar(f) {
   f.material = ""; f.altura = ""; f.carga = ""; f.maniobra = "No"; f.alumbrado = "";
   if (proy) { Object.assign(f, { material: "Concreto", altura: "8", carga: "510", estado: "", ocupacion: "0", alumbrado: "No" }); return; }
   if (f.ocupacion === "0" && !f.tocoOcupacion) f.ocupacion = "";
-  if (est === "concreto") { f.material = "Concreto"; f.maniobra = trf ? "Sí" : "No"; }
+  if (est === "concreto") Object.assign(f, { material: "Concreto", altura: f.preAltura || "", carga: f.preCarga || "", maniobra: trf ? "Sí" : "No" });
   if (["madera", "metalico", "fibra"].includes(est)) {
     Object.assign(f, { material: { madera: "Madera", metalico: "Metálico", fibra: "Fibra de vidrio" }[est], altura: "10", carga: "510", maniobra: trf ? "Sí" : "No" });
   }
@@ -605,10 +605,14 @@ function validarPoste(f) {
   return mal;
 }
 
-function abrirEncuesta(e) {
-  enc = { id: e.id, f: { ...nuevaEncuesta(), ...(e.encuesta || {}) }, mal: {}, buscar: "" };
+function abrirEncuesta(e, nuevo) {
+  enc = { id: e.id, f: { ...nuevaEncuesta(), ...(e.encuesta || {}) }, mal: {}, buscar: "", nuevo: !!nuevo };
+  const g = enc.f;
+  if (!g.estructuraSel && g.estructura) g.estructuraSel = g.estructura === "concreto" && g.altura && g.carga ? `concreto|${g.altura}|${g.carga}` : g.estructura;
+  if (g.estructura === "concreto") { g.preAltura = g.preAltura || g.altura; g.preCarga = g.preCarga || g.carga; }
   cerrarFicha();
-  $("encTitulo").textContent = `Encuesta · Poste ${nombre(e)}`;
+  $("encTitulo").textContent = `Encuesta · Poste ${nombre(e)}${nuevo ? " (obligatoria)" : ""}`;
+  $("encCancelar").textContent = nuevo ? "No sembrar" : "Cancelar";
   $("encuesta").hidden = false;
   pintarEncuesta();
 }
@@ -633,8 +637,10 @@ function pintarEncuesta() {
   h += `<div class="sec-t">Qué poste es</div>`;
   h += opc("obra", [["existente", "Existente"], ["proyectado", "Proyectado"]], "(supuesto: define el bloque)", { titulo: "¿Existente o proyectado?" });
   if (!proy) {
-    h += `<div class="campo${err("estructura")}"><label>Tipo de poste <span class="tag">BLOQUE</span></label><select id="selEstructura"><option value="">Escoge…</option>` +
-      Object.entries(ESTRUCTURAS).map(([k, t]) => `<option value="${k}"${f.estructura === k ? " selected" : ""}>${t}</option>`).join("") + `</select>${msg("estructura")}</div>`;
+    const o = (v, t) => `<option value="${v}"${f.estructuraSel === v ? " selected" : ""}>${t}</option>`;
+    h += `<div class="campo${err("estructura")}"><label>Tipo de poste <span class="tag">llena material, altura y carga</span></label><select id="selEstructura"><option value="">Escoge…</option>` +
+      '<optgroup label="Concreto">' + [8, 10, 12, 14].flatMap((a) => CARGAS[a].map((c) => o(`concreto|${a}|${c}`, `Concreto ${a} m · ${c} kgf`))).join("") + "</optgroup>" +
+      ["madera", "metalico", "fibra", "doble", "alumbrado"].map((k) => o(k, ESTRUCTURAS[k])).join("") + `</select>${msg("estructura")}</div>`;
     if (f.estructura && f.estructura !== "alumbrado") h += opc("trf", si, "", { titulo: "¿Con transformador?" });
   } else h += `<div class="nota">Poste proyectado: bloque PT_Proyectado, sin estado y con ocupación 0.</div>`;
   h += `<div class="bloque">Bloque que usará el agente: <b>${bloque === "NO_EXISTE" ? "⚠ no existe esa combinación" : bloque || "—"}</b></div>`;
@@ -686,7 +692,13 @@ function pintarEncuesta() {
   }));
   cuerpo.querySelectorAll("[data-t]").forEach((i) => (i.oninput = () => { f[i.dataset.t] = i.value; delete mal[i.dataset.t]; if (i.dataset.t === "ocupacion") f.tocoOcupacion = true; if (["altura", "carga"].includes(i.dataset.t)) $("encBody").querySelector(".bloque b").textContent = bloqueDe(f) === "NO_EXISTE" ? "⚠ no existe esa combinación" : bloqueDe(f) || "—"; }));
   const sel = $("selEstructura");
-  if (sel) sel.onchange = () => { f.estructura = sel.value; delete mal.estructura; precargar(f); pintarEncuesta(); };
+  if (sel) sel.onchange = () => {
+    const [base, a, c] = sel.value.split("|");
+    Object.assign(f, { estructura: base, estructuraSel: sel.value, preAltura: a || "", preCarga: c || "" });
+    delete mal.estructura;
+    precargar(f);
+    pintarEncuesta();
+  };
   const busca = $("busca");
   if (busca) {
     busca.oninput = () => { enc.buscar = busca.value; pintarEncuesta(); const b = $("busca"); b.focus(); b.setSelectionRange(b.value.length, b.value.length); };
@@ -704,9 +716,17 @@ function guardarEncuesta() {
   }
   const { id } = enc;
   const respuestas = { ...enc.f, bloque: bloqueDe(enc.f), t: Date.now() };
-  delete respuestas.tocoOcupacion;
+  ["tocoOcupacion", "preAltura", "preCarga"].forEach((k) => delete respuestas[k]);
+  const nuevo = enc.nuevo;
   $("encuesta").hidden = true;
   enc = null;
+  if (nuevo) {
+    // el poste y su encuesta cuentan como una sola acción: un ↶ quita las dos
+    elemento(id).encuesta = respuestas;
+    guardar();
+    redibujar();
+    return avisar("Poste y encuesta guardados. Siembra el siguiente.");
+  }
   cambiar(() => { elemento(id).encuesta = respuestas; });
   avisar("Encuesta guardada.");
 }
@@ -720,7 +740,18 @@ function resumenEncuesta(e) {
   return `<div class="resumen">${filas.map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join("")}</div><button id="fEncuesta">Editar encuesta</button>`;
 }
 
-$("encCancelar").onclick = () => { $("encuesta").hidden = true; enc = null; };
+$("encCancelar").onclick = () => {
+  const nuevo = enc?.nuevo;
+  $("encuesta").hidden = true;
+  enc = null;
+  if (nuevo && pasado.length) {
+    // sin encuesta no queda poste: se vuelve al estado de antes de sembrarlo
+    datos = JSON.parse(pasado.pop());
+    guardar();
+    redibujar();
+    avisar("Poste no sembrado.");
+  }
+};
 $("encGuardar").onclick = guardarEncuesta;
 
 // ---------- Revisión antes de entregar ----------
@@ -830,6 +861,7 @@ function sembrar(tipo) {
   const plan = planDividir(e);
   cambiar(() => { datos.elementos.push(e); if (plan) plan.hacer(); });
   const mala = !yo || yo.precision > MALA_GPS_M;
+  if (tipo === "poste") return abrirEncuesta(elemento(e.id), true);
   avisar(`${TIPOS[tipo].nombre} ${nombre(e)} sembrado.` + (plan ? " " + plan.texto : "") +
     (cerca ? ` Ojo: ${nombre(cerca)} está a ${metros(c, cerca).toFixed(1)} m.` : "") +
     (!yo ? " Sin GPS: revisa la posición." : mala ? ` GPS con precisión baja (±${Math.round(yo.precision)} m): revisa la posición.` : ""), mala || !!cerca);
