@@ -12,32 +12,42 @@
   [hidden] { display:none !important; }
   button { font-size:15px; border:0; border-radius:10px; background:#1f4e79; color:#fff; padding:11px 8px; }
   button.sec { background:#e3e8ee; color:#1b1f24; }
-  button.activa { background:#1f4e79; color:#fff; }
+  button.peligro { background:#b71c1c; color:#fff; }
   button:disabled { opacity:.45; }
+  select { width:100%; font-size:15px; padding:9px 6px; border:1px solid #b8c0cc; border-radius:8px; background:#fff; color:#1b1f24; }
   #clave { padding:16px; }
   #clave input { width:100%; padding:11px; font-size:15px; border:1px solid #b8c0cc; border-radius:8px; margin:8px 0; }
   #clave button { width:100%; }
   #pantalla { position:fixed; inset:0; }
   #mapa { position:absolute; inset:0; background:#1f2733; }
   #mira { position:absolute; left:50%; top:50%; width:44px; height:44px; margin:-22px 0 0 -22px; pointer-events:none; }
-  #dato { position:absolute; left:8px; top:8px; right:66px; background:rgba(0,0,0,.65); color:#fff; font-size:12px; padding:5px 8px; border-radius:8px; pointer-events:none; width:fit-content; }
+  #dato, #contador { position:absolute; right:8px; max-width:calc(100% - 74px); background:rgba(0,0,0,.65); color:#fff; font-size:12px; padding:5px 8px; border-radius:8px; pointer-events:none; text-align:right; }
+  #dato { top:8px; }
+  #contador { top:36px; }
   #dato.malo { background:rgba(183,28,28,.85); }
   .redondo { position:absolute; right:8px; width:50px; height:50px; border-radius:50%; font-size:24px; padding:0; box-shadow:0 1px 5px rgba(0,0,0,.45); background:#fff; color:#1b1f24; }
-  #btnMenu { top:8px; }
-  #btnYo { top:66px; }
+  #btnMenu { top:8px; left:8px; right:auto; }
+  #btnYo { top:78px; }
   #btnYo.siguiendo { background:#1a73e8; color:#fff; }
-  #menu { position:absolute; top:0; right:0; bottom:0; width:215px; overflow:auto; background:rgba(255,255,255,.97); box-shadow:-2px 0 10px rgba(0,0,0,.35); padding:10px; z-index:5; }
-  #menu h4 { margin:12px 0 4px; font-size:12px; text-transform:uppercase; color:#5f6b7a; }
+  #flechas { position:absolute; left:8px; bottom:34px; display:flex; gap:8px; }
+  #flechas button { position:static; width:50px; height:50px; }
+  #menu { position:absolute; top:0; left:0; bottom:0; width:240px; overflow:auto; background:rgba(255,255,255,.97); box-shadow:2px 0 10px rgba(0,0,0,.35); padding:10px 10px 40px; z-index:5; }
+  #menu h4 { margin:14px 0 4px; font-size:12px; text-transform:uppercase; color:#5f6b7a; }
+  #menu h5 { margin:10px 0 2px; font-size:12px; color:#5f6b7a; }
   #menu button { width:100%; margin:3px 0; text-align:left; padding-left:12px; }
-  #menu .vistas { display:grid; grid-template-columns:1fr 1fr; gap:4px; }
-  #menu .vistas button { margin:0; text-align:center; padding-left:8px; font-size:13px; }
-  .leyenda { font-size:13px; display:flex; align-items:center; gap:8px; margin:4px 0; }
-  .leyenda i { width:28px; height:5px; border-radius:3px; border:1px solid #333; }
-  #aviso { position:absolute; left:8px; right:8px; bottom:34px; background:#fff8e1; border-radius:10px; padding:9px 12px; font-size:14px; box-shadow:0 1px 5px rgba(0,0,0,.4); pointer-events:none; }
+  .cuenta { font-size:14px; margin:8px 0 4px; font-weight:600; }
+  .info { margin:4px 0; padding-left:18px; font-size:13px; color:#444d5a; columns:2; }
+  .nota { font-size:12px; color:#5f6b7a; margin:4px 0; }
+  .leyenda { font-size:13px; display:flex; align-items:center; gap:8px; margin:3px 0; }
+  .leyenda i { width:28px; height:0; border-top:5px solid; }
+  #aviso { position:absolute; left:8px; right:8px; bottom:92px; background:#fff8e1; border-radius:10px; padding:9px 12px; font-size:14px; box-shadow:0 1px 5px rgba(0,0,0,.4); pointer-events:none; }
   #aviso.malo { background:#fdecea; }
-  #barraLinea { position:absolute; left:8px; right:8px; bottom:34px; display:flex; gap:6px; }
-  #barraLinea button { flex:1; box-shadow:0 1px 5px rgba(0,0,0,.45); }
-  #pantalla.trazando #aviso { bottom:88px; }
+  #barra { position:absolute; left:8px; right:8px; bottom:34px; display:flex; gap:6px; }
+  #barra button { flex:1; box-shadow:0 1px 5px rgba(0,0,0,.45); }
+  #ficha { position:absolute; left:8px; right:8px; bottom:34px; max-height:60%; overflow:auto; background:#fff; border-radius:12px; padding:12px; font-size:14px; box-shadow:0 2px 10px rgba(0,0,0,.45); z-index:4; }
+  #ficha .botones { display:flex; gap:6px; margin-top:10px; }
+  #ficha .botones button { flex:1; }
+  #ficha ul { margin:6px 0; padding-left:18px; }
 </style>
 </head>
 <body>
@@ -56,38 +66,73 @@
     <circle cx="22" cy="22" r="1.6" fill="#ffeb3b"/>
   </svg>
   <div id="dato">Cargando el mapa…</div>
+  <div id="contador"></div>
   <button id="btnMenu" class="redondo" aria-label="Menú">☰</button>
   <button id="btnYo" class="redondo" aria-label="Mi ubicación">◎</button>
 
   <div id="aviso" hidden></div>
 
-  <div id="barraLinea" hidden>
+  <div id="flechas">
+    <button id="btnAtras" class="redondo" aria-label="Deshacer">↶</button>
+    <button id="btnAdelante" class="redondo" aria-label="Rehacer">↷</button>
+  </div>
+
+  <div id="barra" hidden>
     <button id="btnSalir" class="sec">Cancelar</button>
     <button id="btnQuitar" class="sec">Quitar</button>
     <button id="btnMas">+ Punto</button>
     <button id="btnGuardar">Guardar</button>
   </div>
 
+  <div id="ficha" hidden></div>
+
   <div id="menu" hidden>
     <button id="btnCerrar" class="sec">✕ Cerrar</button>
-    <h4>Sembrar en la mira</h4>
-    <button id="btnPoste">● Poste</button>
-    <button id="btnCamara">■ Cámara</button>
-    <h4>Líneas</h4>
-    <button id="btnLinea">Trazar línea</button>
-    <div class="leyenda"><i style="background:#ff2bd6"></i>Aérea</div>
-    <div class="leyenda"><i style="background:#aeea00"></i>Canalizada</div>
-    <h4>Vista</h4>
-    <div class="vistas">
-      <button class="sec" data-vista="azul">Azul</button>
-      <button class="sec" data-vista="gris">Gris</button>
-      <button class="sec" data-vista="claro">Gris claro</button>
-      <button class="sec" data-vista="hibrida">Híbrida</button>
+
+    <h4>Tipo de mapa</h4>
+    <select id="selVista">
+      <option value="azul">Azul</option>
+      <option value="gris">Gris</option>
+      <option value="claro">Gris claro</option>
+      <option value="hibrida">Híbrida</option>
+    </select>
+
+    <h4>¿Qué vas a censar?</h4>
+    <select id="selCenso">
+      <option value="predios">Predios</option>
+      <option value="infra">Infraestructura</option>
+    </select>
+
+    <div id="panelPredios">
+      <div class="cuenta" id="cuentaPredios"></div>
+      <button id="btnPredio">▱ Sembrar predio (dibujar)</button>
+      <h5>Tipos de predio (solo para consultar)</h5>
+      <ul class="info" id="listaPredios"></ul>
     </div>
+
+    <div id="panelInfra">
+      <div class="cuenta" id="cuentaInfra"></div>
+      <h5>Aéreo</h5>
+      <button id="btnPoste">● Poste</button>
+      <button id="btnTorre">▲ Torre</button>
+      <h5>Underground</h5>
+      <button id="btnCamara">■ Cámara</button>
+      <h5>Indoor</h5>
+      <button disabled>Por definir</button>
+    </div>
+
+    <h4>Tipo de línea</h4>
+    <select id="selLinea"></select>
+    <div class="cuenta" id="cuentaLineas"></div>
+    <button id="btnLinea">╱ Trazar línea</button>
+    <div id="leyendas"></div>
+
+    <h4>Revisión</h4>
+    <button id="btnRevisar" class="sec">Revisar antes de entregar</button>
+
     <h4>Otros</h4>
-    <button id="btnDeshacer" class="sec">Deshacer lo último</button>
-    <button id="btnBorrar" class="sec">Borrar todo</button>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
+    <div class="nota">Prototipo 3</div>
   </div>
 </div>
 
@@ -95,53 +140,99 @@
 const MALA_GPS_M = 10;     // desde aquí avisa
 const IMAN_PX = 30;        // radio del imán, en puntos de pantalla
 const SEGUIR_M = 2;        // el mapa sigue al técnico si se aleja más que esto (evita temblor)
+const JUNTOS_M = 3;        // avisa si hay otro elemento igual a menos de esto
+const CERCANOS_M = 40;     // revisión: postes o cámaras a menos de esto y sin línea entre sí
 const $ = (i) => document.getElementById(i);
 
 // Símbolos provisionales: planos, con el centro marcado
 const TIPOS = {
   poste:  { letra: "P", nombre: "Poste",  forma: '<circle cx="14" cy="14" r="8" fill="#8d5524"' },
+  torre:  { letra: "T", nombre: "Torre",  forma: '<path d="M14 3L24 21H4Z" fill="#7b1fa2"' },
   camara: { letra: "C", nombre: "Cámara", forma: '<rect x="6" y="6" width="16" height="16" fill="#00897b"' },
 };
-const COLOR_LINEA = { aerea: "#ff2bd6", canalizada: "#aeea00", sin: "#9e9e9e" };
+const PREDIOS = ["Casa", "Urbanización", "Edificio", "Gubernamental", "Iglesia", "Comercial", "Salud",
+  "Deportivo", "Cultural", "Educativo", "Parque", "Lote", "Reserva", "Transporte"];
+// Colores provisionales. Las proyectadas van punteadas.
+const LINEAS = {
+  aerea:        { nombre: "Ruta aérea",                color: "#ff2bd6" },
+  canalizada:   { nombre: "Ruta canalizada",           color: "#aeea00" },
+  canalizada_p: { nombre: "Canalizada proyectada",     color: "#aeea00", punteada: true },
+  acom_aerea:   { nombre: "Acometida aérea",           color: "#ff9800" },
+  acom_canal:   { nombre: "Acometida canalizada",      color: "#00e5ff" },
+  canastilla:   { nombre: "Canastilla",                color: "#b388ff" },
+  canastilla_p: { nombre: "Canastilla proyectada",     color: "#b388ff", punteada: true },
+  tuberia:      { nombre: "Tubería indoor existente",  color: "#ff5252" },
+  tuberia_p:    { nombre: "Tubería indoor proyectada", color: "#ff5252", punteada: true },
+  sin:          { nombre: "Sin definir",               color: "#9e9e9e" },
+};
+const COLOR_PREDIO = "#ff8f00";
 
 // ---------- Estilos del mapa ----------
-function estilo(fondo, predio, via, borde, texto, halo, agua, verde) {
+function estilo(fondo, predio, via, borde, texto, halo, agua, verde, construccion) {
   const s = (featureType, elementType, color) => ({ featureType, elementType, stylers: [{ color }] });
   return [
     s("all", "geometry", fondo),
     s("all", "labels.text.fill", texto),
     s("all", "labels.text.stroke", halo),
     s("landscape.man_made", "geometry.fill", predio),
-    s("landscape.man_made", "geometry.stroke", borde),
     s("road", "geometry.fill", via),
     s("road", "geometry.stroke", borde),
     s("water", "geometry", agua),
     s("poi.park", "geometry", verde),
+    // contorno de las construcciones, resaltado
+    { featureType: "landscape.man_made", elementType: "geometry.stroke", stylers: [{ color: construccion }, { weight: 1.6 }] },
   ];
 }
 const VISTAS = {
-  azul:  { tipo: "roadmap", estilo: estilo("#1d2a44", "#2b3a67", "#3f5670", "#141d30", "#dfe7f2", "#141d30", "#12203a", "#1f3a45") },
-  gris:  { tipo: "roadmap", estilo: estilo("#2b2e33", "#3d4148", "#5a5f67", "#1f2125", "#e6e6e6", "#1f2125", "#1c2630", "#2f3a33") },
-  claro: { tipo: "roadmap", estilo: estilo("#e4e5e7", "#cfd1d5", "#ffffff", "#aeb1b7", "#3c4043", "#ffffff", "#b8c6d1", "#d3ddd3") },
+  azul:  { tipo: "roadmap", estilo: estilo("#1d2a44", "#2b3a67", "#3f5670", "#141d30", "#dfe7f2", "#141d30", "#12203a", "#1f3a45", "#9fb3d9") },
+  gris:  { tipo: "roadmap", estilo: estilo("#2b2e33", "#3d4148", "#5a5f67", "#1f2125", "#e6e6e6", "#1f2125", "#1c2630", "#2f3a33", "#c4c8d0") },
+  claro: { tipo: "roadmap", estilo: estilo("#e4e5e7", "#cfd1d5", "#ffffff", "#aeb1b7", "#3c4043", "#ffffff", "#b8c6d1", "#d3ddd3", "#5f646b") },
   hibrida: { tipo: "hybrid", estilo: [] },
 };
 
+// ---------- Datos ----------
 let mapa = null;
-let datos = JSON.parse(localStorage.getItem("mapa2Datos") || '{"elementos":[],"lineas":[]}');
-const pines = new Map();   // id del elemento -> marcador
-let dibujos = [];          // trazos de las líneas guardadas
-let trazando = false;
-let trazo = [];            // vértices de la línea en curso
+let datos = JSON.parse(localStorage.getItem("mapa2Datos") || "{}");
+datos.elementos = datos.elementos || [];
+datos.lineas = datos.lineas || [];
+datos.predios = datos.predios || [];
+datos.lineas.forEach((l, i) => { l.id = l.id || "L" + (l.t || 0) + "-" + i; });
+
+let pintados = [];         // todo lo dibujado en el mapa
+let modo = null;           // null, "linea", "predio" o "frente"
+let trazo = [];            // vértices de la línea o del contorno en curso
 let dibujoTrazo = [];
-let imanado = null;        // elemento atrapado por el imán
+let imanado = null;        // punto atrapado por el imán
+let marcaIman = null;
 let yo = null;             // última lectura del GPS
 let puntoYo = null, circuloYo = null;
 let siguiendo = true;      // el mapa sigue al técnico hasta que mueva el mapa
 let relojAviso = null;
+const pasado = [], futuro = [];   // para las flechas deshacer y rehacer
 
 const guardar = () => localStorage.setItem("mapa2Datos", JSON.stringify(datos));
+const vivos = (lista) => lista.filter((x) => !x.eliminado);
 const nombre = (e) => TIPOS[e.tipo].letra + e.numero;
 const elemento = (id) => datos.elementos.find((e) => e.id === id);
+const predio = (id) => datos.predios.find((p) => p.id === id);
+const siguienteNumero = (lista) => lista.reduce((m, x) => Math.max(m, x.numero), 0) + 1;
+
+// Todo cambio pasa por aquí, para poder deshacerlo
+function cambiar(accion) {
+  pasado.push(JSON.stringify(datos));
+  futuro.length = 0;
+  accion();
+  guardar();
+  redibujar();
+}
+function viajar(desde, hacia, texto) {
+  if (!desde.length) return avisar(`No hay nada para ${texto}.`);
+  hacia.push(JSON.stringify(datos));
+  datos = JSON.parse(desde.pop());
+  guardar();
+  cerrarFicha();
+  redibujar();
+}
 
 function avisar(texto, malo) {
   clearTimeout(relojAviso);
@@ -161,19 +252,27 @@ const largo = (puntos) => puntos.slice(1).reduce((t, p, i) => t + metros(puntos[
 const centro = () => { const c = mapa.getCenter(); return { lat: c.lat(), lng: c.lng() }; };
 const metrosPorPunto = (lat) => 156543.03392 * Math.cos(lat * Math.PI / 180) / Math.pow(2, mapa.getZoom());
 
-// ---------- Líneas: aérea o canalizada ----------
-// Un tramo va de un elemento al siguiente (con los vértices libres que haya en medio).
-// Si toca una cámara es canalizada; si solo toca postes es aérea.
-function tramos(puntos) {
+// ---------- Reglas de las líneas ----------
+const claseDe = (p) => p.pr ? "predio" : p.el ? elemento(p.el)?.tipo : null;
+
+function reglaAuto(a, b) {
+  const t = [a, b];
+  if (t.includes("predio")) {
+    const otro = a === "predio" ? b : a;
+    return otro === "poste" ? "acom_aerea" : otro === "camara" ? "acom_canal" : "sin";
+  }
+  if (t.includes("camara")) return a && b ? "canalizada" : "sin";
+  return a && b ? "aerea" : "sin";
+}
+
+// Un tramo va de un elemento o predio al siguiente (con los vértices libres que haya en medio)
+function tramos(puntos, tipo) {
   const lista = [];
   let actual = [];
   puntos.forEach((p, i) => {
     actual.push(p);
-    const esUltimo = i === puntos.length - 1;
-    if (actual.length > 1 && (p.el || esUltimo)) {
-      // una cola sin elemento sigue siendo del mismo tipo que sus extremos
-      const tipos = actual.map((v) => v.el && elemento(v.el)?.tipo).filter(Boolean);
-      const clase = tipos.includes("camara") ? "canalizada" : tipos.includes("poste") ? "aerea" : "sin";
+    if (actual.length > 1 && (claseDe(p) || i === puntos.length - 1)) {
+      const clase = tipo || reglaAuto(claseDe(actual[0]), claseDe(p));
       lista.push({ puntos: actual, clase });
       actual = [p];
     }
@@ -181,83 +280,186 @@ function tramos(puntos) {
   return lista;
 }
 
-function pintarTramos(puntos, punteada) {
-  const trazos = [];
-  tramos(puntos).forEach((t) => {
-    const color = COLOR_LINEA[t.clase];
-    // borde oscuro para que el color se vea en cualquier vista
-    trazos.push(new google.maps.Polyline({ map: mapa, path: t.puntos, strokeColor: "#111111", strokeWeight: 6, strokeOpacity: punteada ? 0 : 0.8, zIndex: 1 }));
-    const opciones = { map: mapa, path: t.puntos, strokeColor: color, strokeWeight: 3.5, zIndex: 2 };
+// ---------- Dibujo ----------
+function poner(objeto) { pintados.push(objeto); return objeto; }
+
+function trazarTramos(puntos, tipo, previa, alTocar) {
+  const salida = [];
+  tramos(puntos, tipo).forEach((t) => {
+    const { color, punteada } = LINEAS[t.clase];
+    const comun = { map: mapa, path: t.puntos, clickable: !!alTocar };
+    salida.push(new google.maps.Polyline({ ...comun, strokeColor: "#111111", strokeWeight: 6, strokeOpacity: punteada || previa ? 0.25 : 0.8, zIndex: 3 }));
+    const opciones = { ...comun, strokeColor: color, strokeWeight: 3.5, strokeOpacity: previa ? 0.6 : 1, zIndex: 4 };
     if (punteada) {
       opciones.strokeOpacity = 0;
       opciones.icons = [{ icon: { path: "M 0,-1 0,1", strokeColor: color, strokeOpacity: 1, scale: 3 }, offset: "0", repeat: "14px" }];
     }
-    const linea = new google.maps.Polyline(opciones);
-    linea.addListener("click", () => {
-      if (!trazando) avisar(`Tramo ${t.clase === "aerea" ? "aéreo" : t.clase === "canalizada" ? "canalizado" : "sin definir"}: ${largo(t.puntos).toFixed(1)} m`);
-    });
-    trazos.push(linea);
+    salida.push(new google.maps.Polyline(opciones));
+    if (alTocar) salida.slice(-2).forEach((l) => l.addListener("click", () => alTocar(t)));
   });
-  return trazos;
-}
-const quitarDibujos = (lista) => lista.forEach((l) => l.setMap(null));
-
-function dibujarLineas() {
-  quitarDibujos(dibujos);
-  dibujos = datos.lineas.flatMap((l) => pintarTramos(l.puntos));
+  return salida;
 }
 
-// ---------- Elementos ----------
+function punto(p, grande, color) {
+  return new google.maps.Marker({
+    map: mapa, position: p, clickable: false, zIndex: 5,
+    icon: { path: google.maps.SymbolPath.CIRCLE, scale: grande ? 5 : 3, fillColor: color, fillOpacity: 1, strokeColor: "#fff", strokeWeight: 1.5 },
+  });
+}
+
 function icono(tipo, resaltado) {
-  const lado = resaltado ? 46 : 28;
-  const aro = resaltado ? '<circle cx="14" cy="14" r="13" fill="none" stroke="#ffeb3b" stroke-width="2"/>' : "";
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${lado}" height="${lado}" viewBox="0 0 28 28">${aro}` +
+  const aro = resaltado ? '<circle cx="14" cy="14" r="13" fill="none" stroke="#ff1744" stroke-width="2.5"/>' : "";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">${aro}` +
     `${TIPOS[tipo].forma} stroke="#fff" stroke-width="2"/><circle cx="14" cy="14" r="2" fill="#fff"/></svg>`;
   return {
     url: "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(svg),
-    scaledSize: new google.maps.Size(lado, lado),
-    anchor: new google.maps.Point(lado / 2, lado / 2),   // el centro del símbolo es la coordenada
-    labelOrigin: new google.maps.Point(lado / 2, lado + 6),
+    scaledSize: new google.maps.Size(28, 28),
+    anchor: new google.maps.Point(14, 14),          // el centro del símbolo es la coordenada
+    labelOrigin: new google.maps.Point(14, 34),
   };
 }
 
-function dibujarElemento(e) {
-  const pin = new google.maps.Marker({
-    map: mapa, position: { lat: e.lat, lng: e.lng }, icon: icono(e.tipo), title: nombre(e), zIndex: 3,
-    label: { text: nombre(e), color: "#ffffff", fontSize: "11px", fontWeight: "700", className: "rotulo" },
+function redibujar(marcados = []) {
+  pintados.forEach((o) => o.setMap(null));
+  pintados = [];
+  const tocable = !modo;
+
+  vivos(datos.predios).forEach((p) => {
+    const forma = poner(new google.maps.Polygon({
+      map: mapa, paths: p.vertices, clickable: tocable, zIndex: 1,
+      strokeColor: marcados.includes(p.id) ? "#ff1744" : COLOR_PREDIO, strokeWeight: 2.5, fillColor: COLOR_PREDIO, fillOpacity: 0.12,
+    }));
+    if (tocable) forma.addListener("click", () => fichaPredio(p));
+    // lado del frente, más grueso, y su vértice central
+    const a = p.vertices[p.frente], b = p.vertices[(p.frente + 1) % p.vertices.length];
+    poner(new google.maps.Polyline({ map: mapa, path: [a, b], strokeColor: COLOR_PREDIO, strokeWeight: 5, clickable: false, zIndex: 2 }));
+    p.vertices.forEach((v) => poner(punto(v, false, COLOR_PREDIO)));
+    poner(punto(p.centro, true, "#d50000"));
   });
-  pines.set(e.id, pin);
-  pin.addListener("click", () => {
-    if (trazando) return mapa.panTo({ lat: e.lat, lng: e.lng });
-    const corregido = e.gps ? ` · corregido ${metros(e.gps, e).toFixed(1)} m desde el GPS (±${Math.round(e.gps.precision)} m)` : " · sin GPS";
-    avisar(`${TIPOS[e.tipo].nombre} ${nombre(e)}: ${e.lat.toFixed(6)}, ${e.lng.toFixed(6)}${corregido}`);
+
+  vivos(datos.lineas).forEach((l) => {
+    trazarTramos(l.puntos, l.tipo, false, tocable ? () => fichaLinea(l) : null).forEach(poner);
   });
+
+  vivos(datos.elementos).forEach((e) => {
+    const pin = poner(new google.maps.Marker({
+      map: mapa, position: { lat: e.lat, lng: e.lng }, icon: icono(e.tipo, marcados.includes(e.id)), title: nombre(e), zIndex: 6,
+      clickable: tocable,
+      label: { text: nombre(e), color: "#ffffff", fontSize: "11px", fontWeight: "700", className: "rotulo" },
+    }));
+    if (tocable) pin.addListener("click", () => fichaElemento(e));
+  });
+  contar();
 }
 
-// Un solo toque: queda donde está la mira, con lo que el GPS marca en ese momento
+function contar() {
+  const p = vivos(datos.predios).length, i = vivos(datos.elementos).length, l = vivos(datos.lineas).length;
+  $("contador").textContent = `Predios ${p} · HHPP — · Infra ${i} · Líneas ${l}`;
+  $("cuentaPredios").textContent = `Predios: ${p} · HHPP: — (con la encuesta)`;
+  $("cuentaInfra").textContent = `Elementos censados: ${i}`;
+  $("cuentaLineas").textContent = `Líneas censadas: ${l}`;
+}
+
+// ---------- Fichas: ver y eliminar ----------
+const cerrarFicha = () => { $("ficha").hidden = true; };
+
+function abrirFicha(html) {
+  cerrarMenu();
+  $("aviso").hidden = true;
+  $("ficha").innerHTML = html;
+  $("ficha").hidden = false;
+}
+
+function fichaCon(titulo, extra, alEliminar) {
+  abrirFicha(`<b>${titulo}</b>${extra}<div class="botones"><button class="sec" id="fCerrar">Cerrar</button><button class="peligro" id="fEliminar">Eliminar</button></div>`);
+  $("fCerrar").onclick = cerrarFicha;
+  $("fEliminar").onclick = () => { cerrarFicha(); alEliminar(); };
+}
+
+// Eliminar no borra: marca. Las líneas que llegaban a lo eliminado se van con él.
+function eliminarCosa(cosa, clave) {
+  cambiar(() => {
+    const x = [...datos.elementos, ...datos.predios].find((o) => o.id === cosa.id);
+    x.eliminado = true;
+    vivos(datos.lineas).forEach((l) => { if (l.puntos.some((p) => p[clave] === cosa.id)) l.eliminado = true; });
+  });
+  avisar("Eliminado, junto con sus líneas. Con ↶ lo recuperas.");
+}
+
+function fichaElemento(e) {
+  const corregido = e.gps ? `corregido ${metros(e.gps, e).toFixed(1)} m desde el GPS (±${Math.round(e.gps.precision)} m)` : "sin GPS";
+  fichaCon(`${TIPOS[e.tipo].nombre} ${nombre(e)}`, `<div class="nota">${e.lat.toFixed(6)}, ${e.lng.toFixed(6)} · ${corregido}</div>`,
+    () => eliminarCosa(e, "el"));
+}
+
+const fichaPredio = (p) => fichaCon(`Predio Pr${p.numero}`, `<div class="nota">${p.vertices.length} vértices</div>`, () => eliminarCosa(p, "pr"));
+
+function fichaLinea(l) {
+  const clases = [...new Set(tramos(l.puntos, l.tipo).map((t) => LINEAS[t.clase].nombre))].join(", ");
+  fichaCon(`Línea de ${largo(l.puntos).toFixed(1)} m`,
+    `<div class="nota">${clases}${l.tipo ? " (la escogiste tú)" : " (según la regla)"}</div><select id="fTipo">${opcionesLinea()}</select>`,
+    () => { cambiar(() => { datos.lineas.find((x) => x.id === l.id).eliminado = true; }); avisar("Línea eliminada. Con ↶ la recuperas."); });
+  $("fTipo").value = l.tipo || "";
+  $("fTipo").onchange = () => {
+    const tipo = $("fTipo").value || null;
+    cerrarFicha();
+    cambiar(() => { datos.lineas.find((x) => x.id === l.id).tipo = tipo; });
+  };
+}
+
+// ---------- Revisión antes de entregar ----------
+function revisar() {
+  cerrarMenu();
+  if (modo) salirModo();
+  const lineas = vivos(datos.lineas), elementos = vivos(datos.elementos), predios = vivos(datos.predios);
+  const toca = (clave, id) => lineas.some((l) => l.puntos.some((p) => p[clave] === id));
+  const sueltos = elementos.filter((e) => !toca("el", e.id));
+  const sinAcometida = predios.filter((p) => !toca("pr", p.id));
+
+  const unidos = new Set();
+  lineas.forEach((l) => tramos(l.puntos, l.tipo).forEach((t) => {
+    const a = t.puntos[0].el, b = t.puntos[t.puntos.length - 1].el;
+    if (a && b) unidos.add([a, b].sort().join("|"));
+  }));
+  const cercanos = [];
+  elementos.forEach((a, i) => elementos.slice(i + 1).forEach((b) => {
+    if (metros(a, b) <= CERCANOS_M && !unidos.has([a.id, b.id].sort().join("|")))
+      cercanos.push(`${nombre(a)} y ${nombre(b)} (${metros(a, b).toFixed(0)} m)`);
+  }));
+
+  const lista = (titulo, cosas) => cosas.length ? `<div><b>${titulo}</b><ul>${cosas.map((c) => `<li>${c}</li>`).join("")}</ul></div>` : "";
+  const html = lista("Sin conectar (no dejaría entregar)", sueltos.map(nombre)) +
+    lista("Predios sin acometida (solo vale en reserva, lote o parque)", sinAcometida.map((p) => "Pr" + p.numero)) +
+    lista("Cercanos sin línea entre sí (solo aviso)", cercanos);
+  redibujar([...sueltos, ...sinAcometida].map((x) => x.id));
+  abrirFicha((html || "<b>No hay nada pendiente por revisar.</b>") + '<div class="botones"><button class="sec" id="fCerrar">Cerrar</button></div>');
+  $("fCerrar").onclick = () => { cerrarFicha(); redibujar(); };
+}
+
+// ---------- Sembrar: un solo toque ----------
 function sembrar(tipo) {
   cerrarMenu();
-  if (trazando) cerrarTrazo();
+  if (modo) salirModo();
   const c = centro();
-  if (datos.elementos.some((e) => e.tipo === tipo && metros(c, e) < 0.5)) {
-    return avisar(`Ya hay un elemento de ese tipo en este punto.`, true);
-  }
-  const numero = datos.elementos.filter((e) => e.tipo === tipo).reduce((m, e) => Math.max(m, e.numero), 0) + 1;
+  const iguales = vivos(datos.elementos).filter((e) => e.tipo === tipo);
+  if (iguales.some((e) => metros(c, e) < 0.5)) return avisar("Ya hay un elemento de ese tipo en este punto.", true);
+  const cerca = iguales.find((e) => metros(c, e) < JUNTOS_M);
+  const numero = siguienteNumero(datos.elementos.filter((e) => e.tipo === tipo));
   const e = { id: tipo + numero + "-" + Date.now(), tipo, numero, lat: c.lat, lng: c.lng, gps: yo ? { ...yo } : null, t: Date.now() };
-  datos.elementos.push(e);
-  guardar();
-  dibujarElemento(e);
+  cambiar(() => datos.elementos.push(e));
   const mala = !yo || yo.precision > MALA_GPS_M;
   avisar(`${TIPOS[tipo].nombre} ${nombre(e)} sembrado.` +
-    (!yo ? " Sin GPS: revisa la posición." : mala ? ` GPS con precisión baja (±${Math.round(yo.precision)} m): revisa la posición.` : ""), mala);
+    (cerca ? ` Ojo: ${nombre(cerca)} está a ${metros(c, cerca).toFixed(1)} m.` : "") +
+    (!yo ? " Sin GPS: revisa la posición." : mala ? ` GPS con precisión baja (±${Math.round(yo.precision)} m): revisa la posición.` : ""), mala || !!cerca);
 }
 
 // ---------- GPS en vivo ----------
 function pintarDato() {
   if (!mapa || !mapa.getCenter()) return;
   const gps = yo ? `GPS ±${Math.round(yo.precision)} m` : "Buscando GPS…";
-  const linea = trazando ? ` · ${trazo.length} puntos · ${largo(trazo.length ? [...trazo, extremo()] : []).toFixed(1)} m` : "";
-  $("dato").textContent = `${gps} · zoom ${Math.round(mapa.getZoom() * 10) / 10}${linea}`;
+  let extra = "";
+  if (modo === "linea" || modo === "predio") extra = ` · ${trazo.length} puntos · ${largo(trazo.length ? [...trazo, extremo()] : []).toFixed(1)} m`;
+  $("dato").textContent = `${gps} · zoom ${Math.round(mapa.getZoom() * 10) / 10}${extra}`;
   $("dato").classList.toggle("malo", !!yo && yo.precision > MALA_GPS_M);
 }
 
@@ -292,71 +494,144 @@ function iniciarGps() {
     { enableHighAccuracy: true, timeout: 25000, maximumAge: 0 });
 }
 
-// ---------- Trazo con imán ----------
-function elementoCercano() {
-  const c = centro();
-  let mejor = null, distancia = IMAN_PX * metrosPorPunto(c.lat);
-  datos.elementos.forEach((e) => {
-    const d = metros(c, e);
-    if (d <= distancia) { mejor = e; distancia = d; }
+// ---------- Imán (como la referencia a objetos F3 de AutoCAD) ----------
+function puntosIman() {
+  const lista = [];
+  if (modo === "linea") vivos(datos.elementos).forEach((e) => lista.push({ lat: e.lat, lng: e.lng, el: e.id, clave: e.id, peso: 1 }));
+  vivos(datos.predios).forEach((p) => {
+    p.vertices.forEach((v, i) => lista.push({ ...v, pr: modo === "linea" ? p.id : undefined, clave: p.id + i, peso: 1 }));
+    // el vértice central del frente atrae un poco más que las esquinas
+    if (modo === "linea") lista.push({ ...p.centro, pr: p.id, clave: p.id + "f", peso: 1.4 });
   });
-  return mejor;
+  return lista;
 }
 
 function atrapar() {
-  const cercano = trazando ? elementoCercano() : null;
-  if (cercano?.id === imanado?.id) return;
-  if (imanado) pines.get(imanado.id)?.setIcon(icono(imanado.tipo));
-  imanado = cercano;
-  if (imanado) pines.get(imanado.id).setIcon(icono(imanado.tipo, true));
+  let mejor = null;
+  if (modo === "linea" || modo === "predio") {
+    const c = centro();
+    const radio = IMAN_PX * metrosPorPunto(c.lat);
+    let distancia = radio;
+    puntosIman().forEach((p) => {
+      const d = metros(c, p) / p.peso;
+      if (d <= distancia) { mejor = p; distancia = d; }
+    });
+  }
+  if (mejor?.clave === imanado?.clave) return;
+  imanado = mejor;
+  if (!marcaIman) return;
+  marcaIman.setMap(imanado ? mapa : null);
+  if (imanado) marcaIman.setPosition({ lat: imanado.lat, lng: imanado.lng });
 }
 
-const extremo = () => imanado ? { lat: imanado.lat, lng: imanado.lng, el: imanado.id } : { ...centro(), el: null };
+function extremo() {
+  const p = imanado || centro();
+  const salida = { lat: p.lat, lng: p.lng };
+  if (imanado?.el) salida.el = imanado.el;
+  if (imanado?.pr) salida.pr = imanado.pr;
+  return salida;
+}
+
+// ---------- Trazar líneas y contornos ----------
+const limpiarTrazo = () => { dibujoTrazo.forEach((o) => o.setMap(null)); dibujoTrazo = []; };
 
 function pintarTrazo() {
-  if (!trazando) return;
+  if (modo !== "linea" && modo !== "predio") return;
   atrapar();
-  quitarDibujos(dibujoTrazo);
-  dibujoTrazo = [];
+  limpiarTrazo();
   if (trazo.length) {
-    if (trazo.length > 1) dibujoTrazo.push(...pintarTramos(trazo));
-    // vista previa hasta la mira, punteada y ya con su color
     const guia = [trazo[trazo.length - 1], extremo()];
-    dibujoTrazo.push(...pintarTramos(guia, true));
+    if (modo === "linea") {
+      const tipo = $("selLinea").value || null;
+      if (trazo.length > 1) dibujoTrazo.push(...trazarTramos(trazo, tipo));
+      dibujoTrazo.push(...trazarTramos(guia, tipo, true));
+    } else {
+      const linea = (path, opacidad) => new google.maps.Polyline({ map: mapa, path, strokeColor: COLOR_PREDIO, strokeWeight: 3, strokeOpacity: opacidad, clickable: false, zIndex: 4 });
+      dibujoTrazo.push(linea(trazo, 1), linea(guia, 0.5), ...trazo.map((v) => punto(v, false, COLOR_PREDIO)));
+    }
   }
-  $("btnGuardar").disabled = trazo.length < 2;
+  const ultimo = trazo[trazo.length - 1];
+  $("btnGuardar").disabled = modo === "linea" ? !(trazo.length > 1 && claseDe(ultimo)) : trazo.length < 3;
   $("btnQuitar").disabled = !trazo.length;
   pintarDato();
 }
 
-function empezarTrazo() {
+function entrarModo(nuevo) {
   cerrarMenu();
+  cerrarFicha();
+  if (modo) salirModo();
   seguir(false);
-  trazando = true;
+  modo = nuevo;
   trazo = [];
-  $("barraLinea").hidden = false;
-  $("pantalla").classList.add("trazando");
+  $("barra").hidden = false;
+  $("flechas").hidden = true;
+  $("btnMas").hidden = $("btnGuardar").hidden = $("btnQuitar").hidden = false;
+  $("btnMas").textContent = nuevo === "predio" ? "+ Vértice" : "+ Punto";
+  $("btnGuardar").textContent = nuevo === "predio" ? "Cerrar contorno" : "Guardar";
+  redibujar();
   pintarTrazo();
-  avisar("Lleva la mira a un elemento y toca «+ Punto».");
+  avisar(nuevo === "predio"
+    ? "Lleva la mira a una esquina y toca «+ Vértice»."
+    : "Lleva la mira a un elemento o predio y toca «+ Punto».");
 }
 
-function cerrarTrazo() {
-  trazando = false;
+function salirModo() {
+  modo = null;
   trazo = [];
-  quitarDibujos(dibujoTrazo);
-  dibujoTrazo = [];
-  $("barraLinea").hidden = true;
-  $("pantalla").classList.remove("trazando");
+  limpiarTrazo();
+  $("barra").hidden = true;
+  $("flechas").hidden = false;
   atrapar();
+  redibujar();
   pintarDato();
 }
 
 function agregarVertice() {
   const nuevo = extremo();
   const anterior = trazo[trazo.length - 1];
-  if (anterior && metros(anterior, nuevo) < 0.3) return avisar("Ese punto ya está en la línea. Mueve el mapa.");
+  if (modo === "linea" && !trazo.length && !claseDe(nuevo)) return avisar("La línea debe empezar en un elemento o en un predio.", true);
+  if (anterior && metros(anterior, nuevo) < 0.3) return avisar("Ese punto ya está. Mueve el mapa.");
   trazo.push(nuevo);
   pintarTrazo();
+}
+
+function guardarTrazo() {
+  if (modo === "predio") {
+    modo = "frente";
+    limpiarTrazo();
+    atrapar();
+    dibujoTrazo = [new google.maps.Polygon({ map: mapa, paths: trazo, strokeColor: COLOR_PREDIO, strokeWeight: 4, fillColor: COLOR_PREDIO, fillOpacity: 0.2, clickable: false, zIndex: 4 })];
+    $("btnMas").hidden = $("btnGuardar").hidden = $("btnQuitar").hidden = true;
+    avisar("Toca el lado que da a la calle.");
+    return;
+  }
+  const tipo = $("selLinea").value || null;
+  if (tramos(trazo, tipo).some((t) => t.clase === "sin")) return avisar("La app no sabe qué línea es. Escógela en «Tipo de línea».", true);
+  const linea = { id: "L" + Date.now(), puntos: trazo.slice(), tipo, t: Date.now() };
+  salirModo();
+  cambiar(() => datos.lineas.push(linea));
+  avisar(`Línea guardada: ${largo(linea.puntos).toFixed(1)} m`);
+}
+
+// Distancia de un punto a un lado del contorno, en metros
+function aLado(p, a, b) {
+  const k = Math.cos(a.lat * Math.PI / 180);
+  const bx = (b.lng - a.lng) * k, by = b.lat - a.lat, px = (p.lng - a.lng) * k, py = p.lat - a.lat;
+  const t = Math.max(0, Math.min(1, (px * bx + py * by) / (bx * bx + by * by || 1)));
+  return metros(p, { lat: a.lat + t * by, lng: a.lng + t * (b.lng - a.lng) });
+}
+
+function elegirFrente(toque) {
+  const lados = trazo.map((a, i) => ({ i, d: aLado(toque, a, trazo[(i + 1) % trazo.length]) }));
+  const lado = lados.reduce((m, l) => (l.d < m.d ? l : m));
+  if (lado.d > 40 * metrosPorPunto(toque.lat)) return avisar("Toca más cerca de uno de los lados.");
+  const vertices = trazo.map((v) => ({ lat: v.lat, lng: v.lng }));
+  const a = vertices[lado.i], b = vertices[(lado.i + 1) % vertices.length];
+  const numero = siguienteNumero(datos.predios);
+  const nuevo = { id: "Pr" + numero + "-" + Date.now(), numero, vertices, frente: lado.i, centro: { lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2 }, t: Date.now() };
+  salirModo();
+  cambiar(() => datos.predios.push(nuevo));
+  avisar(`Predio Pr${numero} sembrado.`);
 }
 
 // ---------- Mapa y menú ----------
@@ -368,14 +643,28 @@ function ponerVista(cual) {
   $("rotulos").textContent = cual === "claro"
     ? ".rotulo{color:#111 !important;text-shadow:0 0 3px #fff,0 0 3px #fff}"
     : ".rotulo{text-shadow:0 0 3px #000,0 0 3px #000}";
-  document.querySelectorAll("[data-vista]").forEach((b) => b.classList.toggle("activa", b.dataset.vista === cual));
+  $("selVista").value = cual;
   localStorage.setItem("mapa2Vista", cual);
 }
 
 function cerrarMenu() { $("menu").hidden = true; }
 
+function ponerPanel(cual) {
+  $("selCenso").value = cual;
+  $("panelPredios").hidden = cual !== "predios";
+  $("panelInfra").hidden = cual !== "infra";
+  localStorage.setItem("mapa2Censo", cual);
+}
+
+function opcionesLinea() {
+  return '<option value="">Automática (según los extremos)</option>' +
+    Object.entries(LINEAS).filter(([k]) => k !== "sin").map(([k, v]) => `<option value="${k}">${v.nombre}</option>`).join("") +
+    '<option disabled>Manzanas ocupadas (por definir)</option>';
+}
+
 function iniciarMapa() {
-  const ultimo = datos.elementos[datos.elementos.length - 1];
+  const todos = vivos(datos.elementos);
+  const ultimo = todos[todos.length - 1];
   mapa = new google.maps.Map($("mapa"), {
     center: ultimo ? { lat: ultimo.lat, lng: ultimo.lng } : { lat: 6.2054, lng: -75.5876 },
     zoom: 20,
@@ -386,17 +675,23 @@ function iniciarMapa() {
     gestureHandling: "greedy",
     tilt: 0,
   });
+  marcaIman = new google.maps.Marker({
+    clickable: false, zIndex: 9,
+    icon: { path: "M -1,-1 1,-1 1,1 -1,1 Z", scale: 11, strokeColor: "#ffeb3b", strokeWeight: 3, fillOpacity: 0 },
+  });
   ponerVista(localStorage.getItem("mapa2Vista"));
-  datos.elementos.forEach(dibujarElemento);
-  dibujarLineas();
+  redibujar();
   mapa.addListener("center_changed", () => { pintarTrazo(); pintarDato(); });
   mapa.addListener("zoom_changed", () => { pintarTrazo(); pintarDato(); });
   mapa.addListener("dragstart", () => { seguir(false); cerrarMenu(); });
-  mapa.addListener("click", cerrarMenu);
-  // al soltar el mapa, el imán lo acomoda en el centro del elemento
+  mapa.addListener("click", (ev) => {
+    cerrarMenu();
+    if (modo === "frente") elegirFrente({ lat: ev.latLng.lat(), lng: ev.latLng.lng() });
+  });
+  // al soltar el mapa, el imán lo acomoda en el punto atrapado
   mapa.addListener("idle", () => {
     pintarDato();
-    if (!trazando) return;
+    if (modo !== "linea" && modo !== "predio") return;
     pintarTrazo();
     if (imanado && metros(centro(), imanado) > 0.05) mapa.panTo({ lat: imanado.lat, lng: imanado.lng });
   });
@@ -407,55 +702,34 @@ function iniciarMapa() {
 
 // ---------- Botones ----------
 document.head.insertAdjacentHTML("beforeend", '<style id="rotulos"></style>');
-$("btnMenu").onclick = () => { $("menu").hidden = false; };
+$("listaPredios").innerHTML = PREDIOS.map((p) => `<li>${p}</li>`).join("");
+$("selLinea").innerHTML = opcionesLinea();
+$("leyendas").innerHTML = Object.entries(LINEAS).filter(([k]) => k !== "sin")
+  .map(([, v]) => `<div class="leyenda"><i style="border-top-color:${v.color};border-top-style:${v.punteada ? "dashed" : "solid"}"></i>${v.nombre}</div>`).join("");
+ponerPanel(localStorage.getItem("mapa2Censo") || "infra");
+contar();
+
+$("btnMenu").onclick = () => { cerrarFicha(); $("menu").hidden = false; };
 $("btnCerrar").onclick = cerrarMenu;
 $("btnYo").onclick = () => {
   seguir(true);
   if (yo) mapa.panTo({ lat: yo.lat, lng: yo.lng }); else avisar("Todavía no hay señal de GPS.");
 };
-document.querySelectorAll("[data-vista]").forEach((b) => { b.onclick = () => { if (mapa) ponerVista(b.dataset.vista); cerrarMenu(); }; });
+$("selVista").onchange = () => { if (mapa) ponerVista($("selVista").value); cerrarMenu(); };
+$("selCenso").onchange = () => ponerPanel($("selCenso").value);
+$("selLinea").onchange = () => pintarTrazo();
 $("btnPoste").onclick = () => mapa && sembrar("poste");
+$("btnTorre").onclick = () => mapa && sembrar("torre");
 $("btnCamara").onclick = () => mapa && sembrar("camara");
-$("btnLinea").onclick = () => mapa && empezarTrazo();
+$("btnPredio").onclick = () => mapa && entrarModo("predio");
+$("btnLinea").onclick = () => mapa && entrarModo("linea");
+$("btnRevisar").onclick = () => mapa && revisar();
+$("btnAtras").onclick = () => mapa && viajar(pasado, futuro, "deshacer");
+$("btnAdelante").onclick = () => mapa && viajar(futuro, pasado, "rehacer");
 $("btnMas").onclick = agregarVertice;
 $("btnQuitar").onclick = () => { trazo.pop(); pintarTrazo(); };
-$("btnSalir").onclick = () => { cerrarTrazo(); avisar("Línea cancelada."); };
-$("btnGuardar").onclick = () => {
-  const linea = { puntos: trazo.slice(), t: Date.now() };
-  datos.lineas.push(linea);
-  guardar();
-  cerrarTrazo();
-  dibujarLineas();
-  avisar(`Línea guardada: ${largo(linea.puntos).toFixed(1)} m`);
-};
-$("btnDeshacer").onclick = () => {
-  cerrarMenu();
-  const e = datos.elementos[datos.elementos.length - 1];
-  const l = datos.lineas[datos.lineas.length - 1];
-  if (!e && !l) return avisar("No hay nada que deshacer.");
-  if (l && (!e || (l.t || 0) >= (e.t || 0))) {
-    datos.lineas.pop();
-    avisar("Se quitó la última línea.");
-  } else {
-    datos.elementos.pop();
-    pines.get(e.id)?.setMap(null);
-    pines.delete(e.id);
-    avisar(`Se quitó ${nombre(e)}.`);
-  }
-  guardar();
-  dibujarLineas();
-};
-$("btnBorrar").onclick = () => {
-  if (!confirm("¿Borrar los elementos y líneas de esta pantalla de prueba?")) return;
-  cerrarMenu();
-  if (trazando) cerrarTrazo();
-  pines.forEach((p) => p.setMap(null));
-  pines.clear();
-  datos = { elementos: [], lineas: [] };
-  guardar();
-  dibujarLineas();
-  avisar("Borrado.");
-};
+$("btnSalir").onclick = () => { salirModo(); avisar("Cancelado."); };
+$("btnGuardar").onclick = guardarTrazo;
 
 function cargarGoogle(clave) {
   $("clave").hidden = true;
