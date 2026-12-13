@@ -139,13 +139,14 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 5</div>
+    <div class="nota">Prototipo 6</div>
   </div>
 </div>
 
 <script>
 const MALA_GPS_M = 10;     // desde aquí avisa
 const IMAN_PX = 30;        // radio del imán, en puntos de pantalla
+const PULSO_MS = 800;      // tiempo con el dedo oprimido para mover un elemento
 const SEGUIR_M = 2;        // el mapa sigue al técnico si se aleja más que esto (evita temblor)
 const JUNTOS_M = 3;        // avisa si hay otro elemento igual a menos de esto
 const CERCANOS_M = 40;     // revisión: sugiere el vecino más cercano de un elemento sin conectar
@@ -214,7 +215,7 @@ datos.predios = datos.predios || [];
 datos.lineas.forEach((l, i) => { l.id = l.id || "L" + (l.t || 0) + "-" + i; });
 
 let pintados = [];         // todo lo dibujado en el mapa
-let modo = null;           // null, "linea", "predio" o "frente"
+let modo = null;           // null, "linea", "predio", "frente", "mover" o el tipo que se está sembrando
 let trazo = [];            // vértices de la línea o del contorno en curso
 let dibujoTrazo = [];
 let imanado = null;        // punto atrapado por el imán
@@ -223,6 +224,9 @@ let yo = null;             // última lectura del GPS
 let puntoYo = null, circuloYo = null;
 let siguiendo = true;      // el mapa sigue al técnico hasta que mueva el mapa
 let relojAviso = null;
+let movimiento = null;     // elemento que se está moviendo: {id, antes, volverA}
+let relojPulso = null;
+let lineasPintadas = [];
 const pasado = [], futuro = [];   // para las flechas deshacer y rehacer
 
 const guardar = () => localStorage.setItem("mapa2Datos", JSON.stringify(datos));
@@ -335,16 +339,28 @@ function punto(p, grande, color) {
   });
 }
 
-function icono(tipo, resaltado) {
+function icono(tipo, resaltado, alzado) {
   const aro = resaltado ? '<circle cx="14" cy="14" r="13" fill="none" stroke="#ff1744" stroke-width="2.5"/>' : "";
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">${aro}` +
+  const halo = alzado ? '<circle cx="14" cy="14" r="12.5" fill="#ffeb3b" fill-opacity=".35" stroke="#ffeb3b" stroke-width="2.5"/>' : "";
+  const lado = alzado ? 40 : 28;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">${halo}${aro}` +
     `${TIPOS[tipo].forma} stroke="#fff" stroke-width="2"/><circle cx="14" cy="14" r="2" fill="#fff"/></svg>`;
   return {
     url: "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(svg),
-    scaledSize: new google.maps.Size(28, 28),
-    anchor: new google.maps.Point(14, 14),          // el centro del símbolo es la coordenada
-    labelOrigin: new google.maps.Point(14, 34),
+    scaledSize: new google.maps.Size(lado, lado),
+    anchor: new google.maps.Point(lado / 2, lado / 2),   // el centro del símbolo es la coordenada
+    labelOrigin: new google.maps.Point(lado / 2, lado + 6),
   };
+}
+
+function pintarLineas(marcados = []) {
+  lineasPintadas.forEach((o) => o.setMap(null));
+  lineasPintadas = [];
+  const tocar = !modo || !!TIPOS[modo] || modo === "mover";
+  vivos(datos.lineas).forEach((l) => {
+    if (marcados.includes(l.id)) lineasPintadas.push(new google.maps.Polyline({ map: mapa, path: l.puntos, strokeColor: "#ffeb3b", strokeWeight: 14, strokeOpacity: 0.8, clickable: false, zIndex: 2 }));
+    lineasPintadas.push(...trazarTramos(l.puntos, l.tipo, false, tocar ? () => fichaLinea(l) : null));
+  });
 }
 
 function redibujar(marcados = []) {
@@ -365,18 +381,21 @@ function redibujar(marcados = []) {
     poner(punto(p.centro, true, "#d50000"));
   });
 
-  vivos(datos.lineas).forEach((l) => {
-    if (marcados.includes(l.id)) poner(new google.maps.Polyline({ map: mapa, path: l.puntos, strokeColor: "#ffeb3b", strokeWeight: 14, strokeOpacity: 0.8, clickable: false, zIndex: 2 }));
-    trazarTramos(l.puntos, l.tipo, false, tocable ? () => fichaLinea(l) : null).forEach(poner);
-  });
+  pintarLineas(marcados);
 
   vivos(datos.elementos).forEach((e) => {
+    const alzado = movimiento?.id === e.id;
     const pin = poner(new google.maps.Marker({
-      map: mapa, position: { lat: e.lat, lng: e.lng }, icon: icono(e.tipo, marcados.includes(e.id)), title: nombre(e), zIndex: 6,
-      clickable: tocable,
+      map: mapa, position: { lat: e.lat, lng: e.lng }, icon: icono(e.tipo, marcados.includes(e.id), alzado), title: nombre(e), zIndex: alzado ? 8 : 6,
+      clickable: tocable || alzado, draggable: alzado, crossOnDrag: false,
       label: { text: nombre(e), color: "#ffffff", fontSize: "11px", fontWeight: "700", className: "rotulo" },
     }));
-    if (tocable) pin.addListener("click", () => fichaElemento(e));
+    if (tocable) {
+      pin.addListener("click", () => { if (modo !== "mover") fichaElemento(e); });
+      pin.addListener("mousedown", () => empezarPulso(e.id));
+      pin.addListener("mouseup", soltarPulso);
+    }
+    if (alzado) ["drag", "dragend"].forEach((ev) => pin.addListener(ev, (x) => arrastrar(e.id, { lat: x.latLng.lat(), lng: x.latLng.lng() })));
   });
   contar();
 }
@@ -451,6 +470,10 @@ function fichaPredio(p) {
 }
 
 function fichaLinea(l) {
+  if (modo === "mover") {
+    redibujar([l.id]);
+    return fichaCon(`Tramo de ${largo(l.puntos).toFixed(1)} m`, `<div class="nota">${LINEAS[claseLinea(l)].nombre}</div>`, () => eliminarTramoMoviendo(l.id));
+  }
   const clases = [...new Set(tramos(l.puntos, l.tipo).map((t) => LINEAS[t.clase].nombre))].join(", ");
   redibujar([l.id]);
   const [a, b] = [l.puntos[0], l.puntos[l.puntos.length - 1]].map((p) => (p.el ? nombre(elemento(p.el)) : p.pr ? "Pr" + predio(p.pr).numero : "punto libre"));
@@ -502,6 +525,75 @@ function sembrar(tipo) {
   avisar(`${TIPOS[tipo].nombre} ${nombre(e)} sembrado.` +
     (cerca ? ` Ojo: ${nombre(cerca)} está a ${metros(c, cerca).toFixed(1)} m.` : "") +
     (!yo ? " Sin GPS: revisa la posición." : mala ? ` GPS con precisión baja (±${Math.round(yo.precision)} m): revisa la posición.` : ""), mala || !!cerca);
+}
+
+// ---------- Mover: dedo oprimido sobre un poste, torre o cámara ----------
+function soltarPulso() { clearTimeout(relojPulso); }
+function empezarPulso(id) {
+  soltarPulso();
+  relojPulso = setTimeout(() => alzar(id), PULSO_MS);
+}
+
+function alzar(id) {
+  const volverA = TIPOS[modo] ? modo : null;
+  const seguia = siguiendo;
+  if (modo) salirModo();
+  cerrarMenu();
+  cerrarFicha();
+  seguir(false);
+  movimiento = { id, antes: JSON.stringify(datos), volverA, seguia };
+  modo = "mover";
+  redibujar();
+  pintarBarra();
+  pintarHerramienta();
+  if (navigator.vibrate) navigator.vibrate(60);
+  avisar("Suelta y arrastra el elemento. «Cancelar» lo devuelve a su sitio.");
+}
+
+function arrastrar(id, p) {
+  const e = elemento(id);
+  e.lat = p.lat;
+  e.lng = p.lng;
+  vivos(datos.lineas).forEach((l) => l.puntos.forEach((v) => { if (v.el === id) { v.lat = p.lat; v.lng = p.lng; } }));
+  pintarLineas();
+  pintarHerramienta();
+}
+
+// Vuelve al modo en que se estaba antes de mover
+function terminarMovimiento(volverA, seguia) {
+  salirModo();
+  if (volverA) entrarModo(volverA);
+  seguir(seguia);
+}
+
+function guardarPosicion() {
+  const { id, antes, volverA, seguia } = movimiento;
+  const original = JSON.parse(antes).elementos.find((x) => x.id === id);
+  const e = elemento(id);
+  const distancia = metros(original, e);
+  if (distancia > 0.05) {
+    // se guarda la posición anterior: el censo original no se pierde
+    e.historial = [...(e.historial || []), { t: Date.now(), lat: original.lat, lng: original.lng }];
+    pasado.push(antes);
+    futuro.length = 0;
+    guardar();
+  }
+  movimiento = null;
+  terminarMovimiento(volverA, seguia);
+  avisar(distancia > 0.05 ? `${nombre(e)} quedó a ${distancia.toFixed(1)} m de donde estaba. Con ↶ vuelve.` : `${nombre(e)} no se movió.`);
+}
+
+// Eliminar un tramo mientras se mueve: se borra, y el elemento aún puede volver a su sitio
+function eliminarTramoMoviendo(id) {
+  const original = JSON.parse(movimiento.antes);
+  pasado.push(movimiento.antes);
+  futuro.length = 0;
+  original.lineas.find((x) => x.id === id).eliminado = true;
+  datos.lineas.find((x) => x.id === id).eliminado = true;
+  movimiento.antes = JSON.stringify(original);
+  localStorage.setItem("mapa2Datos", movimiento.antes);
+  redibujar();
+  avisar("Tramo eliminado. «Cancelar» devuelve el elemento a su sitio.");
 }
 
 // ---------- GPS en vivo ----------
@@ -613,6 +705,11 @@ function pintarTrazo() {
 function pintarHerramienta(guia) {
   let html = "";
   if (TIPOS[modo]) html = `Sembrando: ${TIPOS[modo].nombre}`;
+  if (modo === "mover") {
+    const e = elemento(movimiento.id);
+    const original = JSON.parse(movimiento.antes).elementos.find((x) => x.id === movimiento.id);
+    html = `Moviendo ${nombre(e)} · ${metros(original, e).toFixed(1)} m`;
+  }
   if (modo === "predio") html = "Sembrando: Predio (dibujar el contorno)";
   if (modo === "frente") html = "Predio: toca el lado de la calle";
   if (modo === "linea") {
@@ -630,10 +727,16 @@ function pintarBarra() {
   $("barra").hidden = !modo;
   $("flechas").hidden = enCurso;
   $("btnSalir").textContent = enCurso ? "Cancelar" : "Terminar";
-  $("btnMas").hidden = modo === "frente";
-  $("btnQuitar").hidden = $("btnGuardar").hidden = modo === "frente" || !!TIPOS[modo];
+  $("btnMas").hidden = modo === "frente" || modo === "mover";
+  $("btnQuitar").hidden = modo === "frente" || modo === "mover" || !!TIPOS[modo];
+  $("btnGuardar").hidden = modo === "frente" || !!TIPOS[modo];
   $("btnMas").textContent = TIPOS[modo] ? `+ ${TIPOS[modo].nombre}` : modo === "predio" ? "+ Vértice" : "+ Punto";
-  $("btnGuardar").textContent = modo === "predio" ? "Cerrar contorno" : "Guardar";
+  $("btnGuardar").textContent = modo === "predio" ? "Cerrar contorno" : modo === "mover" ? "Guardar posición" : "Guardar";
+  if (modo === "mover") {
+    $("flechas").hidden = true;
+    $("btnSalir").textContent = "Cancelar";
+    $("btnGuardar").disabled = false;
+  }
 }
 
 function entrarModo(nuevo) {
@@ -666,6 +769,10 @@ function reiniciarTrazo() {
 }
 
 function salirModo() {
+  if (movimiento) {
+    datos = JSON.parse(movimiento.antes);
+    movimiento = null;
+  }
   modo = null;
   trazo = [];
   limpiarTrazo();
@@ -774,8 +881,8 @@ function iniciarMapa() {
   ponerVista(localStorage.getItem("mapa2Vista"));
   redibujar();
   mapa.addListener("center_changed", () => { pintarTrazo(); pintarDato(); });
-  mapa.addListener("zoom_changed", () => { pintarTrazo(); pintarDato(); });
-  mapa.addListener("dragstart", () => { seguir(false); cerrarMenu(); });
+  mapa.addListener("zoom_changed", () => { soltarPulso(); pintarTrazo(); pintarDato(); });
+  mapa.addListener("dragstart", () => { soltarPulso(); seguir(false); cerrarMenu(); });
   mapa.addListener("click", (ev) => {
     cerrarMenu();
     if (modo === "frente") elegirFrente({ lat: ev.latLng.lat(), lng: ev.latLng.lng() });
@@ -793,6 +900,8 @@ function iniciarMapa() {
 }
 
 // ---------- Botones ----------
+["pointerup", "pointercancel", "touchend", "touchcancel"].forEach((ev) => window.addEventListener(ev, soltarPulso, true));
+$("mapa").addEventListener("contextmenu", (ev) => ev.preventDefault());   // sin el menú del navegador al dejar el dedo
 document.head.insertAdjacentHTML("beforeend", '<style id="rotulos"></style>');
 $("listaPredios").innerHTML = PREDIOS.map((p) => `<li>${p}</li>`).join("");
 $("selLinea").innerHTML = opcionesLinea();
@@ -821,6 +930,12 @@ $("btnAdelante").onclick = () => mapa && viajar(futuro, pasado, "rehacer");
 $("btnMas").onclick = () => (TIPOS[modo] ? sembrar(modo) : agregarVertice());
 $("btnQuitar").onclick = () => { trazo.pop(); pintarTrazo(); };
 $("btnSalir").onclick = () => {
+  if (modo === "mover") {
+    const { volverA, seguia } = movimiento;
+    cerrarFicha();
+    terminarMovimiento(volverA, seguia);
+    return avisar("Volvió a su sitio.");
+  }
   if (trazo.length || modo === "frente") { reiniciarTrazo(); avisar("Cancelado. La herramienta sigue activa."); }
   else salirModo();
 };
@@ -831,7 +946,7 @@ $("btnBorrar").onclick = () => {
   cambiar(() => { datos = { elementos: [], lineas: [], predios: [] }; });
   avisar("Se borró todo. Con ↶ lo recuperas.");
 };
-$("btnGuardar").onclick = guardarTrazo;
+$("btnGuardar").onclick = () => (modo === "mover" ? guardarPosicion() : guardarTrazo());
 
 function cargarGoogle(clave) {
   $("clave").hidden = true;
