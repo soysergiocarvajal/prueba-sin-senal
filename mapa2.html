@@ -29,7 +29,10 @@
   #btnMenu { top:8px; left:8px; right:auto; }
   #btnYo { top:78px; }
   #btnYo.siguiendo { background:#1a73e8; color:#fff; }
-  #flechas { position:absolute; left:8px; bottom:34px; display:flex; gap:8px; }
+  #abajo { position:absolute; left:8px; right:8px; bottom:34px; display:flex; flex-direction:column; gap:6px; pointer-events:none; }
+  #abajo > * { pointer-events:auto; }
+  #flechas { display:flex; gap:8px; }
+  #herramienta { align-self:flex-start; display:flex; align-items:center; gap:8px; background:rgba(255,255,255,.96); border-radius:10px; padding:7px 10px; font-size:14px; font-weight:600; box-shadow:0 1px 5px rgba(0,0,0,.4); }
   #flechas button { position:static; width:50px; height:50px; }
   #menu { position:absolute; top:0; left:0; bottom:0; width:240px; overflow:auto; background:rgba(255,255,255,.97); box-shadow:2px 0 10px rgba(0,0,0,.35); padding:10px 10px 40px; z-index:5; }
   #menu h4 { margin:14px 0 4px; font-size:12px; text-transform:uppercase; color:#5f6b7a; }
@@ -39,10 +42,10 @@
   .info { margin:4px 0; padding-left:18px; font-size:13px; color:#444d5a; columns:2; }
   .nota { font-size:12px; color:#5f6b7a; margin:4px 0; }
   .leyenda { font-size:13px; display:flex; align-items:center; gap:8px; margin:3px 0; }
-  .leyenda i { width:28px; height:0; border-top:5px solid; }
-  #aviso { position:absolute; left:8px; right:8px; bottom:92px; background:#fff8e1; border-radius:10px; padding:9px 12px; font-size:14px; box-shadow:0 1px 5px rgba(0,0,0,.4); pointer-events:none; }
+  .leyenda svg, #herramienta svg { flex:none; background:#2b2e33; border-radius:4px; }
+  #aviso { background:#fff8e1; border-radius:10px; padding:9px 12px; font-size:14px; box-shadow:0 1px 5px rgba(0,0,0,.4); pointer-events:none !important; }
   #aviso.malo { background:#fdecea; }
-  #barra { position:absolute; left:8px; right:8px; bottom:34px; display:flex; gap:6px; }
+  #barra { display:flex; gap:6px; }
   #barra button { flex:1; box-shadow:0 1px 5px rgba(0,0,0,.45); }
   #ficha { position:absolute; left:8px; right:8px; bottom:34px; max-height:60%; overflow:auto; background:#fff; border-radius:12px; padding:12px; font-size:14px; box-shadow:0 2px 10px rgba(0,0,0,.45); z-index:4; }
   #ficha .botones { display:flex; gap:6px; margin-top:10px; }
@@ -70,18 +73,19 @@
   <button id="btnMenu" class="redondo" aria-label="Menú">☰</button>
   <button id="btnYo" class="redondo" aria-label="Mi ubicación">◎</button>
 
-  <div id="aviso" hidden></div>
-
-  <div id="flechas">
-    <button id="btnAtras" class="redondo" aria-label="Deshacer">↶</button>
-    <button id="btnAdelante" class="redondo" aria-label="Rehacer">↷</button>
-  </div>
-
-  <div id="barra" hidden>
-    <button id="btnSalir" class="sec">Cancelar</button>
-    <button id="btnQuitar" class="sec">Quitar</button>
-    <button id="btnMas">+ Punto</button>
-    <button id="btnGuardar">Guardar</button>
+  <div id="abajo">
+    <div id="aviso" hidden></div>
+    <div id="flechas">
+      <button id="btnAtras" class="redondo" aria-label="Deshacer" style="position:static">↶</button>
+      <button id="btnAdelante" class="redondo" aria-label="Rehacer" style="position:static">↷</button>
+    </div>
+    <div id="herramienta" hidden></div>
+    <div id="barra" hidden>
+      <button id="btnSalir" class="sec">Terminar</button>
+      <button id="btnQuitar" class="sec">Quitar</button>
+      <button id="btnMas">+ Punto</button>
+      <button id="btnGuardar">Guardar</button>
+    </div>
   </div>
 
   <div id="ficha" hidden></div>
@@ -132,7 +136,8 @@
 
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
-    <div class="nota">Prototipo 3</div>
+    <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
+    <div class="nota">Prototipo 4</div>
   </div>
 </div>
 
@@ -141,7 +146,7 @@ const MALA_GPS_M = 10;     // desde aquí avisa
 const IMAN_PX = 30;        // radio del imán, en puntos de pantalla
 const SEGUIR_M = 2;        // el mapa sigue al técnico si se aleja más que esto (evita temblor)
 const JUNTOS_M = 3;        // avisa si hay otro elemento igual a menos de esto
-const CERCANOS_M = 40;     // revisión: postes o cámaras a menos de esto y sin línea entre sí
+const CERCANOS_M = 40;     // revisión: sugiere el vecino más cercano de un elemento sin conectar
 const $ = (i) => document.getElementById(i);
 
 // Símbolos provisionales: planos, con el centro marcado
@@ -152,20 +157,28 @@ const TIPOS = {
 };
 const PREDIOS = ["Casa", "Urbanización", "Edificio", "Gubernamental", "Iglesia", "Comercial", "Salud",
   "Deportivo", "Cultural", "Educativo", "Parque", "Lote", "Reserva", "Transporte"];
-// Colores provisionales. Las proyectadas van punteadas.
+// Color y tipo de línea iguales a los del DXF (capas de AutoCAD)
 const LINEAS = {
-  aerea:        { nombre: "Ruta aérea",                color: "#ff2bd6" },
-  canalizada:   { nombre: "Ruta canalizada",           color: "#aeea00" },
-  canalizada_p: { nombre: "Canalizada proyectada",     color: "#aeea00", punteada: true },
-  acom_aerea:   { nombre: "Acometida aérea",           color: "#ff9800" },
-  acom_canal:   { nombre: "Acometida canalizada",      color: "#00e5ff" },
-  canastilla:   { nombre: "Canastilla",                color: "#b388ff" },
-  canastilla_p: { nombre: "Canastilla proyectada",     color: "#b388ff", punteada: true },
-  tuberia:      { nombre: "Tubería indoor existente",  color: "#ff5252" },
-  tuberia_p:    { nombre: "Tubería indoor proyectada", color: "#ff5252", punteada: true },
-  sin:          { nombre: "Sin definir",               color: "#9e9e9e" },
+  aerea:        { nombre: "Ruta aérea",                color: "#ff00ff", trazo: "continua" },
+  canalizada:   { nombre: "Ruta canalizada",           color: "#7ca500", trazo: "trazos" },
+  canalizada_p: { nombre: "Canalizada proyectada",     color: "#007fff", trazo: "trazos" },
+  acom_aerea:   { nombre: "Acometida aérea",           color: "#7f7fff", trazo: "continua" },
+  acom_canal:   { nombre: "Acometida canalizada",      color: "#7fffdf", trazo: "trazos" },
+  canastilla:   { nombre: "Canastilla",                color: "#00ff00", trazo: "rieles" },
+  canastilla_p: { nombre: "Canastilla proyectada",     color: "#007fff", trazo: "rieles" },
+  tuberia:      { nombre: "Tubería indoor existente",  color: "#7f001f", trazo: "trazos" },
+  tuberia_p:    { nombre: "Tubería indoor proyectada", color: "#007fff", trazo: "trazos" },
+  sin:          { nombre: "Sin definir",               color: "#9e9e9e", trazo: "continua" },
 };
-const COLOR_PREDIO = "#ff8f00";
+const COLOR_PREDIO = "#ff7f00";   // capa 2-PREDIO
+
+// Muestra pequeña de la línea, para la leyenda y el letrero de la herramienta
+function muestra(clase) {
+  const { color, trazo } = LINEAS[clase];
+  const rieles = trazo === "rieles" ? `<path d="M7 3V13M17 3V13M27 3V13" stroke="${color}" stroke-width="2"/>` : "";
+  return `<svg width="34" height="16"><path d="M2 8H32" stroke="${color}" stroke-width="3.5"` +
+    `${trazo === "trazos" ? ' stroke-dasharray="7 4"' : ""}/>${rieles}</svg>`;
+}
 
 // ---------- Estilos del mapa ----------
 function estilo(fondo, predio, via, borde, texto, halo, agua, verde, construccion) {
@@ -286,16 +299,18 @@ function poner(objeto) { pintados.push(objeto); return objeto; }
 function trazarTramos(puntos, tipo, previa, alTocar) {
   const salida = [];
   tramos(puntos, tipo).forEach((t) => {
-    const { color, punteada } = LINEAS[t.clase];
+    const { color, trazo: forma } = LINEAS[t.clase];
     const comun = { map: mapa, path: t.puntos, clickable: !!alTocar };
-    salida.push(new google.maps.Polyline({ ...comun, strokeColor: "#111111", strokeWeight: 6, strokeOpacity: punteada || previa ? 0.25 : 0.8, zIndex: 3 }));
+    // borde de contraste: blanco para el color más oscuro, negro para los demás
+    const borde = color === "#7f001f" ? "#ffffff" : "#111111";
+    const linea = [new google.maps.Polyline({ ...comun, strokeColor: borde, strokeWeight: 6, strokeOpacity: forma === "trazos" || previa ? 0.3 : 0.8, zIndex: 3 })];
     const opciones = { ...comun, strokeColor: color, strokeWeight: 3.5, strokeOpacity: previa ? 0.6 : 1, zIndex: 4 };
-    if (punteada) {
-      opciones.strokeOpacity = 0;
-      opciones.icons = [{ icon: { path: "M 0,-1 0,1", strokeColor: color, strokeOpacity: 1, scale: 3 }, offset: "0", repeat: "14px" }];
-    }
-    salida.push(new google.maps.Polyline(opciones));
-    if (alTocar) salida.slice(-2).forEach((l) => l.addListener("click", () => alTocar(t)));
+    const marca = (path, repeat, scale) => [{ icon: { path, strokeColor: color, strokeOpacity: 1, scale }, offset: "0", repeat }];
+    if (forma === "trazos") { opciones.strokeOpacity = 0; opciones.icons = marca("M 0,-1 0,1", "13px", 3.5); }
+    if (forma === "rieles") opciones.icons = marca("M -1,0 1,0", "12px", 5);
+    linea.push(new google.maps.Polyline(opciones));
+    if (alTocar) linea.forEach((l) => l.addListener("click", () => alTocar(t)));
+    salida.push(...linea);
   });
   return salida;
 }
@@ -322,7 +337,7 @@ function icono(tipo, resaltado) {
 function redibujar(marcados = []) {
   pintados.forEach((o) => o.setMap(null));
   pintados = [];
-  const tocable = !modo;
+  const tocable = !modo || !!TIPOS[modo];
 
   vivos(datos.predios).forEach((p) => {
     const forma = poner(new google.maps.Polygon({
@@ -416,30 +431,23 @@ function revisar() {
   const sueltos = elementos.filter((e) => !toca("el", e.id));
   const sinAcometida = predios.filter((p) => !toca("pr", p.id));
 
-  const unidos = new Set();
-  lineas.forEach((l) => tramos(l.puntos, l.tipo).forEach((t) => {
-    const a = t.puntos[0].el, b = t.puntos[t.puntos.length - 1].el;
-    if (a && b) unidos.add([a, b].sort().join("|"));
-  }));
-  const cercanos = [];
-  elementos.forEach((a, i) => elementos.slice(i + 1).forEach((b) => {
-    if (metros(a, b) <= CERCANOS_M && !unidos.has([a.id, b.id].sort().join("|")))
-      cercanos.push(`${nombre(a)} y ${nombre(b)} (${metros(a, b).toFixed(0)} m)`);
-  }));
+  // a cada suelto se le indica el elemento más cercano, para ayudar a conectarlo
+  const conCercano = (e) => {
+    const otros = elementos.filter((o) => o.id !== e.id).map((o) => ({ o, d: metros(e, o) })).sort((a, b) => a.d - b.d);
+    const c = otros[0];
+    return c && c.d <= CERCANOS_M ? `${nombre(e)} (el más cercano es ${nombre(c.o)}, a ${c.d.toFixed(0)} m)` : nombre(e);
+  };
 
   const lista = (titulo, cosas) => cosas.length ? `<div><b>${titulo}</b><ul>${cosas.map((c) => `<li>${c}</li>`).join("")}</ul></div>` : "";
-  const html = lista("Sin conectar (no dejaría entregar)", sueltos.map(nombre)) +
-    lista("Predios sin acometida (solo vale en reserva, lote o parque)", sinAcometida.map((p) => "Pr" + p.numero)) +
-    lista("Cercanos sin línea entre sí (solo aviso)", cercanos);
+  const html = lista("Sin conectar (no dejaría entregar)", sueltos.map(conCercano)) +
+    lista("Predios sin acometida (solo vale en reserva, lote o parque)", sinAcometida.map((p) => "Pr" + p.numero));
   redibujar([...sueltos, ...sinAcometida].map((x) => x.id));
   abrirFicha((html || "<b>No hay nada pendiente por revisar.</b>") + '<div class="botones"><button class="sec" id="fCerrar">Cerrar</button></div>');
   $("fCerrar").onclick = () => { cerrarFicha(); redibujar(); };
 }
 
-// ---------- Sembrar: un solo toque ----------
+// ---------- Sembrar: la herramienta queda activa, un toque por elemento ----------
 function sembrar(tipo) {
-  cerrarMenu();
-  if (modo) salirModo();
   const c = centro();
   const iguales = vivos(datos.elementos).filter((e) => e.tipo === tipo);
   if (iguales.some((e) => metros(c, e) < 0.5)) return avisar("Ya hay un elemento de ese tipo en este punto.", true);
@@ -553,36 +561,75 @@ function pintarTrazo() {
   const ultimo = trazo[trazo.length - 1];
   $("btnGuardar").disabled = modo === "linea" ? !(trazo.length > 1 && claseDe(ultimo)) : trazo.length < 3;
   $("btnQuitar").disabled = !trazo.length;
+  pintarBarra();
+  pintarHerramienta(trazo.length ? [trazo[trazo.length - 1], extremo()] : null);
   pintarDato();
+}
+
+// Letrero que dice qué herramienta está activa (y de qué color es la línea)
+function pintarHerramienta(guia) {
+  let html = "";
+  if (TIPOS[modo]) html = `Sembrando: ${TIPOS[modo].nombre}`;
+  if (modo === "predio") html = "Sembrando: Predio (dibujar el contorno)";
+  if (modo === "frente") html = "Predio: toca el lado de la calle";
+  if (modo === "linea") {
+    const tipo = $("selLinea").value;
+    const clase = tipo || (guia ? tramos(guia, null)[0].clase : null);
+    html = !clase ? "Trazando: línea automática"
+      : muestra(clase) + (clase === "sin" ? "Sin definir: escógela en el menú" : `Trazando: ${LINEAS[clase].nombre}`);
+  }
+  $("herramienta").innerHTML = html;
+  $("herramienta").hidden = !modo;
+}
+
+function pintarBarra() {
+  const enCurso = trazo.length > 0 || modo === "frente";
+  $("barra").hidden = !modo;
+  $("flechas").hidden = enCurso;
+  $("btnSalir").textContent = enCurso ? "Cancelar" : "Terminar";
+  $("btnMas").hidden = modo === "frente";
+  $("btnQuitar").hidden = $("btnGuardar").hidden = modo === "frente" || !!TIPOS[modo];
+  $("btnMas").textContent = TIPOS[modo] ? `+ ${TIPOS[modo].nombre}` : modo === "predio" ? "+ Vértice" : "+ Punto";
+  $("btnGuardar").textContent = modo === "predio" ? "Cerrar contorno" : "Guardar";
 }
 
 function entrarModo(nuevo) {
   cerrarMenu();
   cerrarFicha();
   if (modo) salirModo();
-  seguir(false);
+  if (!TIPOS[nuevo]) seguir(false);     // sembrando, el mapa sigue al técnico
   modo = nuevo;
   trazo = [];
-  $("barra").hidden = false;
-  $("flechas").hidden = true;
-  $("btnMas").hidden = $("btnGuardar").hidden = $("btnQuitar").hidden = false;
-  $("btnMas").textContent = nuevo === "predio" ? "+ Vértice" : "+ Punto";
-  $("btnGuardar").textContent = nuevo === "predio" ? "Cerrar contorno" : "Guardar";
   redibujar();
+  pintarBarra();
+  pintarHerramienta();
   pintarTrazo();
-  avisar(nuevo === "predio"
-    ? "Lleva la mira a una esquina y toca «+ Vértice»."
+  avisar(TIPOS[nuevo] ? `Pon la mira en el sitio y toca «+ ${TIPOS[nuevo].nombre}».`
+    : nuevo === "predio" ? "Lleva la mira a una esquina y toca «+ Vértice»."
     : "Lleva la mira a un elemento o predio y toca «+ Punto».");
+}
+
+// Deja la misma herramienta lista para el siguiente
+function reiniciarTrazo() {
+  modo = modo === "frente" ? "predio" : modo;
+  trazo = [];
+  limpiarTrazo();
+  atrapar();
+  redibujar();
+  pintarBarra();
+  pintarHerramienta();
+  pintarTrazo();
+  pintarDato();
 }
 
 function salirModo() {
   modo = null;
   trazo = [];
   limpiarTrazo();
-  $("barra").hidden = true;
-  $("flechas").hidden = false;
   atrapar();
   redibujar();
+  pintarBarra();
+  pintarHerramienta();
   pintarDato();
 }
 
@@ -601,15 +648,16 @@ function guardarTrazo() {
     limpiarTrazo();
     atrapar();
     dibujoTrazo = [new google.maps.Polygon({ map: mapa, paths: trazo, strokeColor: COLOR_PREDIO, strokeWeight: 4, fillColor: COLOR_PREDIO, fillOpacity: 0.2, clickable: false, zIndex: 4 })];
-    $("btnMas").hidden = $("btnGuardar").hidden = $("btnQuitar").hidden = true;
+    pintarBarra();
+    pintarHerramienta();
     avisar("Toca el lado que da a la calle.");
     return;
   }
   const tipo = $("selLinea").value || null;
   if (tramos(trazo, tipo).some((t) => t.clase === "sin")) return avisar("La app no sabe qué línea es. Escógela en «Tipo de línea».", true);
   const linea = { id: "L" + Date.now(), puntos: trazo.slice(), tipo, t: Date.now() };
-  salirModo();
   cambiar(() => datos.lineas.push(linea));
+  reiniciarTrazo();
   avisar(`Línea guardada: ${largo(linea.puntos).toFixed(1)} m`);
 }
 
@@ -629,8 +677,8 @@ function elegirFrente(toque) {
   const a = vertices[lado.i], b = vertices[(lado.i + 1) % vertices.length];
   const numero = siguienteNumero(datos.predios);
   const nuevo = { id: "Pr" + numero + "-" + Date.now(), numero, vertices, frente: lado.i, centro: { lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2 }, t: Date.now() };
-  salirModo();
   cambiar(() => datos.predios.push(nuevo));
+  reiniciarTrazo();
   avisar(`Predio Pr${numero} sembrado.`);
 }
 
@@ -704,8 +752,8 @@ function iniciarMapa() {
 document.head.insertAdjacentHTML("beforeend", '<style id="rotulos"></style>');
 $("listaPredios").innerHTML = PREDIOS.map((p) => `<li>${p}</li>`).join("");
 $("selLinea").innerHTML = opcionesLinea();
-$("leyendas").innerHTML = Object.entries(LINEAS).filter(([k]) => k !== "sin")
-  .map(([, v]) => `<div class="leyenda"><i style="border-top-color:${v.color};border-top-style:${v.punteada ? "dashed" : "solid"}"></i>${v.nombre}</div>`).join("");
+$("leyendas").innerHTML = Object.keys(LINEAS).filter((k) => k !== "sin")
+  .map((k) => `<div class="leyenda">${muestra(k)}${LINEAS[k].nombre}</div>`).join("");
 ponerPanel(localStorage.getItem("mapa2Censo") || "infra");
 contar();
 
@@ -718,17 +766,27 @@ $("btnYo").onclick = () => {
 $("selVista").onchange = () => { if (mapa) ponerVista($("selVista").value); cerrarMenu(); };
 $("selCenso").onchange = () => ponerPanel($("selCenso").value);
 $("selLinea").onchange = () => pintarTrazo();
-$("btnPoste").onclick = () => mapa && sembrar("poste");
-$("btnTorre").onclick = () => mapa && sembrar("torre");
-$("btnCamara").onclick = () => mapa && sembrar("camara");
+$("btnPoste").onclick = () => mapa && entrarModo("poste");
+$("btnTorre").onclick = () => mapa && entrarModo("torre");
+$("btnCamara").onclick = () => mapa && entrarModo("camara");
 $("btnPredio").onclick = () => mapa && entrarModo("predio");
 $("btnLinea").onclick = () => mapa && entrarModo("linea");
 $("btnRevisar").onclick = () => mapa && revisar();
 $("btnAtras").onclick = () => mapa && viajar(pasado, futuro, "deshacer");
 $("btnAdelante").onclick = () => mapa && viajar(futuro, pasado, "rehacer");
-$("btnMas").onclick = agregarVertice;
+$("btnMas").onclick = () => (TIPOS[modo] ? sembrar(modo) : agregarVertice());
 $("btnQuitar").onclick = () => { trazo.pop(); pintarTrazo(); };
-$("btnSalir").onclick = () => { salirModo(); avisar("Cancelado."); };
+$("btnSalir").onclick = () => {
+  if (trazo.length || modo === "frente") { reiniciarTrazo(); avisar("Cancelado. La herramienta sigue activa."); }
+  else salirModo();
+};
+$("btnBorrar").onclick = () => {
+  if (!mapa || !confirm("¿Borrar TODOS los elementos, predios y líneas de esta prueba?")) return;
+  cerrarMenu();
+  if (modo) salirModo();
+  cambiar(() => { datos = { elementos: [], lineas: [], predios: [] }; });
+  avisar("Se borró todo. Con ↶ lo recuperas.");
+};
 $("btnGuardar").onclick = guardarTrazo;
 
 function cargarGoogle(clave) {
