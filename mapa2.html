@@ -174,7 +174,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 22</div>
+    <div class="nota">Prototipo 23</div>
   </div>
 </div>
 
@@ -553,6 +553,9 @@ function fichaLinea(l) {
 const CAMARAS = { "Cámara_Sencilla": "60X80X60", "Cámara_Doble": "120X80X60", "Cámara_Triple": "180X80X60", "Cámara_Redonda": "150X150",
   "Cámara_Auxiliar": "50X50X60", "Caja_de_Paso": "50X50X60", "Caja_de_Distribución": "40X40X60", "Pedestal": "40X40X60",
   "Subestación": "N/A", "Transformador_de_piso": "N/A", "Manhole": "N/A", "Cárcamo": "N/A" };
+const CANAL = ["canalizada", "canalizada_p"];
+// en la canalización manda la respuesta; en las demás, la línea que se trazó
+const claseTramo = (f, l) => { const c = claseLinea(l); return CANAL.includes(c) && f.obra ? (f.obra === "proyectado" ? "canalizada_p" : "canalizada") : c; };
 const CON_DATOS = ["aerea", "canalizada", "canalizada_p", "canastilla", "canastilla_p", "tuberia", "tuberia_p"];
 const enPantalla = (b) => (b || "").replace(/_/g, " ");
 
@@ -586,7 +589,8 @@ const longitudDe = (l) => Number(l.encuesta?.longitud || (posteACamara(...extrem
 const entreTorres = (l) => extremosDe(l).every((p) => p.el && elemento(p.el).tipo === "torre");
 function validarTramo(f, clase) {
   if (clase === "aerea") return validar(["tipoRed", "lineaVista"], f);
-  return validar(clase.endsWith("_p") ? ["material", "ductos", "diametro"] : ["estado", "material", "ductos", "diametro", "ocupacion"], f);
+  const campos = clase.endsWith("_p") ? ["material", "ductos", "diametro"] : ["estado", "material", "ductos", "diametro", "ocupacion"];
+  return validar(CANAL.includes(clase) ? ["obra", ...campos] : campos, f);
 }
 // Vista previa de ETIQUETA (la arma el agente en el DXF; mismo formato del modelo, sección 4.2.9)
 function etiqueta(f, clase, l) {
@@ -598,18 +602,14 @@ function etiqueta(f, clase, l) {
 }
 const escHtml = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
 
-let inicioTramo = null, ultimoTramo = null;   // para cancelar y para arrancar con lo del tramo anterior
+let inicioTramo = null;   // para volver al punto de partida si se cancela
 function abrirTramo(cola, i, nuevo) {
   const l = lineaDe(cola[i]);
   const clase = claseLinea(l);
   const f = { longitud: "", tipoRed: "", lineaVista: "", estado: "", material: "", ductos: "", diametro: "", ocupacion: "", observaciones: "", ...(l.encuesta || {}) };
   enc = { kind: "linea", id: l.id, f, mal: {}, buscar: "", nuevo: !!nuevo, cola, i };
-  // en la misma ruta, el tramo siguiente arranca con lo respondido en el anterior
-  if (nuevo && !l.encuesta && ultimoTramo?.clase === clase) {
-    Object.assign(f, ultimoTramo.datos, { longitud: "", observaciones: "" });
-    if (!entreTorres(l)) f.tipoRed = f.tipoRed.split("-").filter((x) => x !== "AT").join("-");
-    enc.copiado = true;
-  }
+  // canalización: siempre se pregunta si es existente o proyectada (al editar ya viene respondida)
+  if (CANAL.includes(clase) && !f.obra && !nuevo) f.obra = clase.endsWith("_p") ? "proyectado" : "existente";
   if (clase.endsWith("_p")) Object.assign(f, { estado: "", ocupacion: "0" });
   cerrarFicha();
   const [a, b] = extremosDe(l).map(nombrePunto);
@@ -1003,8 +1003,8 @@ function pintarEncuesta() {
     return c + htmlObs();
   };
   const htmlTramo = () => {
-    const l = lineaDe(enc.id), clase = claseLinea(l), p = clase.endsWith("_p");
-    let c = enc.copiado ? '<div class="bloque">Copiado del tramo anterior: revisa y guarda.</div>' : "";
+    const l = lineaDe(enc.id), clase = claseTramo(f, l), p = clase.endsWith("_p");
+    let c = "";
     c += `<div class="sec-t">Tramo</div><div class="campo"><label>LONGITUD (m) <span class="tag">calculada; corrígela si mides otra</span></label>` +
       `<input type="number" inputmode="decimal" data-t="longitud" class="pre" value="${f.longitud || largoCalculado(l)}"></div>`;
     if (clase === "aerea") {
@@ -1013,6 +1013,7 @@ function pintarEncuesta() {
         redes.map((r) => `<button data-red="${r}" class="${f.tipoRed.split("-").includes(r) ? "on" : ""}">${r}</button>`).join("") + `</div>${msg("tipoRed")}</div>`;
       c += opc("lineaVista", si, "", { titulo: "LÍNEA_DE_VISTA" });
     } else {
+      if (CANAL.includes(clase)) c += opc("obra", [["existente", "Existente"], ["proyectado", "Proyectada"]], "", { titulo: "¿Existente o proyectada?" });
       if (!p) c += opc("estado", [["Bueno"], ["Malo"]], "", { titulo: "ESTADO" });
       c += opc("material", [["PVC"], ["FBC"], ["EMT"], ["GI"], ["MT"]], "", { titulo: "MATERIAL" });
       c += campo("ductos", "NÚMERO_DUCTOS", "número", "number");
@@ -1078,6 +1079,7 @@ function pintarEncuesta() {
     f[b.dataset.k] = f[b.dataset.k] === b.dataset.v ? "" : b.dataset.v;
     if (enc.kind === "poste" && ["obra", "trf"].includes(b.dataset.k)) precargar(f);
     if (enc.kind === "camara" && ["obra", "cruceVia"].includes(b.dataset.k)) precargarCamara(f);
+    if (enc.kind === "linea" && b.dataset.k === "obra") Object.assign(f, f.obra === "proyectado" ? { estado: "", ocupacion: "0" } : { ocupacion: f.ocupacion === "0" ? "" : f.ocupacion });
     delete mal[b.dataset.k];
     pintarEncuesta();
   }));
@@ -1085,7 +1087,7 @@ function pintarEncuesta() {
   if ($("btnDictar")) $("btnDictar").onclick = dictar;
   if (enc.kind === "linea") cuerpo.querySelectorAll("[data-t]").forEach((i) => i.addEventListener("input", () => {
     const l = lineaDe(enc.id);
-    if ($("vistaEtiqueta")) $("vistaEtiqueta").textContent = etiqueta(f, claseLinea(l), l);
+    if ($("vistaEtiqueta")) $("vistaEtiqueta").textContent = etiqueta(f, claseTramo(f, l), l);
   }));
   cuerpo.querySelectorAll("[data-red]").forEach((b) => (b.onclick = () => {
     const puestas = new Set(f.tipoRed.split("-").filter(Boolean));
@@ -1140,7 +1142,7 @@ function dictar() {
 function guardarEncuesta() {
   if (escucha) escucha.stop();
   const kind = enc.kind;
-  enc.mal = kind === "linea" ? validarTramo(enc.f, claseLinea(lineaDe(enc.id))) : kind === "camara" ? validarCamara(enc.f) : validarPoste(enc.f);
+  enc.mal = kind === "linea" ? validarTramo(enc.f, claseTramo(enc.f, lineaDe(enc.id))) : kind === "camara" ? validarCamara(enc.f) : validarPoste(enc.f);
   if (Object.keys(enc.mal).length) {
     pintarEncuesta();
     const primero = $("encBody").querySelector(".mal");
@@ -1179,9 +1181,10 @@ function guardarTramo() {
   const respuestas = { ...f, longitud: f.longitud === largoCalculado(l) ? "" : f.longitud, t: Date.now() };
   $("encuesta").hidden = true;
   enc = null;
-  if (!nuevo) { cambiar(() => { lineaDe(id).encuesta = respuestas; }); return avisar("Datos del tramo guardados."); }
+  const clase = claseTramo(f, l);
+  if (!nuevo) { cambiar(() => { const x = lineaDe(id); x.encuesta = respuestas; if (f.obra) x.tipo = clase; }); return avisar("Datos del tramo guardados."); }
+  if (f.obra) l.tipo = clase;
   l.encuesta = respuestas;   // el tramo y sus datos cuentan como una sola acción: un ↶ quita los dos
-  ultimoTramo = { clase: claseLinea(l), datos: respuestas };
   guardar();
   redibujar();
   if (i + 1 < cola.length) return abrirTramo(cola, i + 1, true);
@@ -1579,7 +1582,6 @@ function reiniciarTrazo() {
 }
 
 function salirModo() {
-  ultimoTramo = null;
   if (movimiento) {
     datos = JSON.parse(movimiento.antes);
     movimiento = null;
