@@ -174,7 +174,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 23</div>
+    <div class="nota">Prototipo 24</div>
   </div>
 </div>
 
@@ -538,9 +538,10 @@ function fichaLinea(l) {
   redibujar([l.id]);
   const [a, b] = [l.puntos[0], l.puntos[l.puntos.length - 1]].map((p) => (p.el ? nombre(elemento(p.el)) : p.pr ? "Pr" + predio(p.pr).numero : "punto libre"));
   fichaCon(`Tramo ${a} – ${b} · ${longitudDe(l)} m`,
-    `<div class="nota">${clases}${l.tipo ? " (la escogiste tú)" : " (según la regla)"}</div><select id="fTipo">${opcionesLinea()}</select>` + resumenTramo(l),
+    `<div class="nota">${clases}</div>` + (CON_DATOS.includes(claseLinea(l)) ? resumenTramo(l) : `<select id="fTipo">${opcionesLinea()}</select>`),
     () => { cambiar(() => { datos.lineas.find((x) => x.id === l.id).eliminado = true; }); avisar("Línea eliminada. Con ↶ la recuperas."); });
   if ($("fDatos")) $("fDatos").onclick = () => abrirTramo([l.id], 0);
+  if (!$("fTipo")) return;
   $("fTipo").value = l.tipo || "";
   $("fTipo").onchange = () => {
     const tipo = $("fTipo").value || null;
@@ -585,7 +586,8 @@ const nombrePunto = (p) => (p.el ? nombre(elemento(p.el)) : p.pr ? "Pr" + predio
 const BAJANTE_M = "8.0";   // medida estándar del tubo bajante (poste - cámara)
 const posteACamara = (a, b) => [a, b].map((x) => x?.el && elemento(x.el).tipo).sort().join() === "camara,poste";
 const largoCalculado = (l) => (posteACamara(...extremosDe(l)) ? BAJANTE_M : Math.round(largo(l.puntos)).toFixed(1));
-const longitudDe = (l) => Number(l.encuesta?.longitud || (posteACamara(...extremosDe(l)) ? BAJANTE_M : largo(l.puntos))).toFixed(1);
+// el mismo número que muestra la encuesta (redondeado al metro, como dice el modelo)
+const longitudDe = (l) => Number(l.encuesta?.longitud || (CON_DATOS.includes(claseLinea(l)) ? largoCalculado(l) : largo(l.puntos))).toFixed(1);
 const entreTorres = (l) => extremosDe(l).every((p) => p.el && elemento(p.el).tipo === "torre");
 function validarTramo(f, clase) {
   if (clase === "aerea") return validar(["tipoRed", "lineaVista"], f);
@@ -603,6 +605,17 @@ function etiqueta(f, clase, l) {
 const escHtml = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
 
 let inicioTramo = null;   // para volver al punto de partida si se cancela
+// Repara tramos guardados antes, cuyo dibujo y datos quedaron distintos
+function cuadrarTramos() {
+  datos.lineas.forEach((l) => {
+    const r = l.encuesta, clase = claseLinea(l);
+    if (!r || !CANAL.includes(clase)) return;
+    const obra = clase === "canalizada_p" ? "proyectado" : "existente";
+    if (r.obra === obra) return;
+    l.encuesta = { ...r, obra, ...(obra === "proyectado" ? { estado: "", ocupacion: "0" } : { ocupacion: r.ocupacion === "0" ? "" : r.ocupacion }) };
+  });
+}
+const tramoIncompleto = (l) => CON_DATOS.includes(claseLinea(l)) && (!l.encuesta || Object.keys(validarTramo(l.encuesta, claseLinea(l))).length > 0);
 function abrirTramo(cola, i, nuevo) {
   const l = lineaDe(cola[i]);
   const clase = claseLinea(l);
@@ -624,9 +637,13 @@ function resumenTramo(l) {
   const r = l.encuesta, clase = claseLinea(l);
   if (!CON_DATOS.includes(clase)) return "";
   if (!r) return '<div class="nota">Datos del tramo: sin llenar.</div><button id="fDatos">Llenar datos del tramo</button>';
+  const v = (x) => (String(x ?? "").trim() ? escHtml(x) : "—");
   const filas = [["Longitud", (r.longitud ? Number(r.longitud).toFixed(1) : largoCalculado(l)) + " m"]].concat(clase === "aerea"
-    ? [["Tipo de red", r.tipoRed], ["Línea de vista", r.lineaVista]]
-    : [["Etiqueta", escHtml(etiqueta(r, clase, l))], ["Estado", r.estado || "—"]]);
+    ? [["Tipo de red", v(r.tipoRed)], ["Línea de vista", v(r.lineaVista)]]
+    : [["Condición", clase.endsWith("_p") ? "Proyectada" : "Existente"], ["Estado", clase.endsWith("_p") ? "No aplica" : v(r.estado)], ["Material", v(r.material)],
+      ["Ductos", v(r.ductos)], ["Diámetro", v(r.diametro)], ["Ocupación", v(r.ocupacion) + " %"], ["Etiqueta", escHtml(etiqueta(r, clase, l))]])
+    .concat([["Observaciones", v(r.observaciones)]]);
+  if (tramoIncompleto(l)) filas.unshift(["⚠", "Faltan datos: toca Editar"]);
   return `<div class="resumen">${filas.map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join("")}</div><button id="fDatos">Editar datos del tramo</button>`;
 }
 
@@ -1244,7 +1261,7 @@ function revisar() {
   const html = lista("Sin conectar (no dejaría entregar)", sueltos.map(conCercano)) +
     lista("Predios sin acometida (solo vale en reserva, lote o parque)", sinAcometida.map((p) => "Pr" + p.numero)) +
     lista("Postes y cámaras con la encuesta sin llenar", elementos.filter((e) => (e.tipo === "poste" || e.tipo === "camara") && !e.encuesta).map(nombre)) +
-    lista("Tramos sin datos", lineas.filter((l) => CON_DATOS.includes(claseLinea(l)) && !l.encuesta).map((l) => extremosDe(l).map(nombrePunto).join(" – ")));
+    lista("Tramos sin datos o incompletos", lineas.filter(tramoIncompleto).map((l) => extremosDe(l).map(nombrePunto).join(" – ")));
   redibujar([...sueltos, ...sinAcometida].map((x) => x.id));
   abrirFicha((html || "<b>No hay nada pendiente por revisar.</b>") + '<div class="botones"><button class="sec" id="fCerrar">Cerrar</button></div>');
   $("fCerrar").onclick = () => { cerrarFicha(); redibujar(); };
@@ -1724,6 +1741,9 @@ function opcionesLinea() {
     Object.entries(LINEAS).filter(([k]) => k !== "sin").map(([k, v]) => `<option value="${k}">${v.nombre}</option>`).join("") +
     '<option disabled>Manzanas ocupadas (por definir)</option>';
 }
+
+cuadrarTramos();
+guardar();
 
 function iniciarMapa() {
   const todos = vivos(datos.elementos);
