@@ -174,7 +174,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 19</div>
+    <div class="nota">Prototipo 20</div>
   </div>
 </div>
 
@@ -735,7 +735,8 @@ async function sugerirDireccion(e) {
   else {
     const r = calcularVia(enMetros(ways, e));
     if (r) {
-      Object.assign(f, { dirTipo: r.principal.tipo, dirNumero: r.principal.numero + r.principal.letras, dirCuad: r.principal.sur ? "SUR" : "", dirCruce: r.cruce.numero + r.cruce.letras + (r.cruce.sur ? " SUR" : "") });
+      if (!f.dirNumero) Object.assign(f, { dirTipo: r.principal.tipo, dirNumero: r.principal.numero + r.principal.letras, dirCuad: r.principal.sur ? "SUR" : "" });
+      if (!f.dirCruce) f.dirCruce = r.cruce.numero + r.cruce.letras + (r.cruce.sur ? " SUR" : "");
       enc.dirEstado = "ok";
       enc.dirMetros = r.metros;
       return pintarDireccion();
@@ -745,40 +746,45 @@ async function sugerirDireccion(e) {
   enc.dirEstado = "fallo";
   enc.dirMotivo = motivo;
   const v = direccionVecina(elemento(enc.id));
-  if (v && !f.dirTipo) {
-    Object.assign(f, { dirTipo: v.o.encuesta.dirTipo, dirNumero: v.o.encuesta.dirNumero, dirCuad: v.o.encuesta.dirCuad || "", dirCruce: "" });
+  if (v && !f.dirNumero) {
+    Object.assign(f, { dirTipo: v.o.encuesta.dirTipo, dirNumero: v.o.encuesta.dirNumero, dirCuad: v.o.encuesta.dirCuad || "" });
     enc.sugerida = { id: numeroId(v.o), d: v.d };
   }
   pintarDireccion();
+}
+
+// Una sola línea: Calle 2 Sur # 52 - ___  (la vía y el cruce ya vienen; se tocan solo si están mal)
+const viaLarga = (f) => {
+  const par = VIAS.find((v) => v[0] === f.dirTipo);
+  const cuad = f.dirCuad ? f.dirCuad[0] + f.dirCuad.slice(1).toLowerCase() : "";
+  return [par ? par[1].replace(/ \(.*\)/, "") : f.dirTipo, f.dirNumero, cuad].filter(Boolean).join(" ");
+};
+// "calle 2 sur" o "cl 2 sur" -> tipo, número y cuadrante
+function leerVia(f, texto) {
+  const t = texto.trim().replace(/\s+/g, " ");
+  const m = /^(\S+) (\d+[A-Za-z]{0,3}(?: BIS)?)(?: (este|norte|oeste|sur))?$/i.exec(t);
+  const par = m && VIAS.find((v) => v[0].toLowerCase() === m[1].toLowerCase() || v[1].toLowerCase().startsWith(m[1].toLowerCase()));
+  if (par) Object.assign(f, { dirTipo: par[0], dirNumero: m[2].toUpperCase().replace(" ", ""), dirCuad: (m[3] || "").toUpperCase() });
+  else Object.assign(f, { dirTipo: "", dirNumero: t.toUpperCase(), dirCuad: "" });
 }
 
 function pintarDireccion() {
   const cont = $("bloqueDir");
   if (!cont || !enc) return;
   const f = enc.f;
-  let estado = "";
-  if (enc.dirEstado === "calculando") estado = '<div class="bloque">Calculando la vía y el cruce con las calles del mapa…</div>';
-  else if (enc.dirEstado === "ok") estado = `<div class="bloque" style="background:#e8f5e9">Vía: <b>${armarVia(f)}</b> · Cruce: <b>${f.dirCruce || "—"}</b> <span class="tag">(el cruce queda a unos ${enc.dirMetros} m)</span></div>`;
-  else if (enc.dirEstado === "fallo") {
-    estado = `<div class="errores">${enc.dirMotivo} ` + (enc.sugerida ? `Se usó la vía del elemento ${enc.sugerida.id} (a ${Math.round(enc.sugerida.d)} m); revisa el cruce.` : "Escribe la vía a mano o toca «Recalcular».") + "</div>" +
-      (f.dirTipo ? `<div class="bloque">Vía: <b>${armarVia(f)}</b></div>` : "");
-  }
-  const sel = (k, titulo, opciones) => `<div class="campo"><label>${titulo}</label><select data-d="${k}"><option value="">—</option>` +
-    opciones.map(([v, t]) => `<option value="${v}"${f[k] === v ? " selected" : ""}>${t}</option>`).join("") + "</select></div>";
-  const txt = (k, titulo, extra = "") => `<div class="campo"><label>${titulo}</label><input type="text" ${extra} data-d="${k}" value="${(f[k] || "").replace(/"/g, "&quot;")}"></div>`;
-  cont.innerHTML = `<div class="sec-t">Dirección (opcional)</div>` + estado +
-    txt("dirPlaca", 'Número de la placa <span class="tag">lo que dice la puerta, por ejemplo 21</span>', 'inputmode="numeric"') +
-    `<div class="bloque">Dirección: <b id="dirVista">${armarDireccion(f) || "—"}</b></div>` +
-    `<div style="display:flex;gap:6px">${enc.dirEstado === "ok" ? `<button class="sec" id="btnOk" style="flex:1${enc.dirOk ? ";background:#2e7d32;color:#fff" : ""}">${enc.dirOk ? "✔ Vía y cruce confirmados" : "✔ Es correcto"}</button>` : ""}<button class="sec" id="btnManual" style="flex:1">${enc.manual ? "Ocultar" : "Corregir"}</button><button class="sec" id="btnRecalc" style="flex:1">Recalcular</button></div>` +
-    (enc.manual ? sel("dirTipo", "Tipo de vía", VIAS) + txt("dirNumero", "Número de la vía") + sel("dirCuad", "Cuadrante", CUADRANTES.map((c) => [c, c])) + txt("dirCruce", "Cruce (número de la calle o carrera que cruza)") : "");
+  const activo = cont.contains(document.activeElement) ? document.activeElement.dataset.d : null;
+  const esc = (t) => (t || "").replace(/"/g, "&quot;");
+  const buscando = enc.dirEstado === "calculando";
+  const caja = (k, valor, ancho, extra) => `<input type="text" data-d="${k}" value="${esc(valor)}" ${extra} style="width:${ancho};min-width:0;font-size:18px;padding:10px 6px">`;
+  cont.innerHTML = `<div class="sec-t">Dirección</div><div style="display:flex;align-items:center;gap:6px;font-size:20px">` +
+    caja("via", viaLarga(f), "46%", `placeholder="${buscando ? "Buscando…" : "Calle / Carrera"}"`) + "<b>#</b>" +
+    caja("dirCruce", f.dirCruce, "22%", `placeholder="${buscando ? "…" : "Cruce"}"`) + "<b>-</b>" +
+    caja("dirPlaca", f.dirPlaca, "24%", 'inputmode="numeric" placeholder="Placa"') + "</div>" +
+    (enc.dirEstado === "fallo" && !(f.dirNumero && f.dirCruce) ? '<div class="nota">No hubo sugerencia: escríbela.</div>' : "");
   cont.querySelectorAll("[data-d]").forEach((x) => {
-    const poner = () => { f[x.dataset.d] = x.value; $("dirVista").textContent = armarDireccion(f) || "—"; };
-    x.oninput = poner;
-    x.onchange = poner;
+    x.oninput = () => (x.dataset.d === "via" ? leerVia(f, x.value) : (f[x.dataset.d] = x.value.toUpperCase()));
   });
-  $("btnRecalc").onclick = () => { enc.dirOk = false; sugerirDireccion(elemento(enc.id)); };
-  if ($("btnOk")) $("btnOk").onclick = () => { enc.dirOk = true; pintarDireccion(); };
-  $("btnManual").onclick = () => { enc.manual = !enc.manual; pintarDireccion(); };
+  if (activo) cont.querySelector(`[data-d="${activo}"]`).focus();
 }
 
 const normal = (t) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -853,7 +859,7 @@ function abrirEncuesta(e, nuevo) {
   $("encCancelar").textContent = nuevo ? "No sembrar" : "Cancelar";
   $("encuesta").hidden = false;
   pintarEncuesta();
-  if (!g.dirTipo && !g.dirNumero && !g.dirPlaca) sugerirDireccion(e0);
+  if (!g.dirNumero && !g.dirPlaca) sugerirDireccion(e0);
 }
 
 function pintarEncuesta() {
@@ -918,8 +924,8 @@ function pintarEncuesta() {
     campo("empalmes", "NÚMERO_DE_EMPALMES", "número", "number") + campo("reservas", "RESERVAS", "número", "number");
 
   }
-  h += `<div class="sec-t">Otros</div>`;
   h += '<div id="bloqueDir"></div>';
+  h += `<div class="sec-t">Otros</div>`;
   h += `<div class="campo"><label>OBSERVACIONES <span class="tag">opcional</span></label><textarea rows="3" data-t="observaciones">${f.observaciones}</textarea>` +
     `<button class="sec" id="btnDictar" style="margin-top:6px;width:100%">${escucha ? "⏹ Parar el dictado" : "🎤 Dictar con la voz"}</button><div class="nota" id="notaDictado"></div></div>`;
   h += `<div class="nota">Fotos: aún no están en el prototipo.</div>`;
