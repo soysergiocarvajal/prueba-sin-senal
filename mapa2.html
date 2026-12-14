@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
@@ -174,7 +174,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 18</div>
+    <div class="nota">Prototipo 19</div>
   </div>
 </div>
 
@@ -594,7 +594,9 @@ const PATRON_VIA = /^(?:Avenida )?(Calle|Carrera|Diagonal|Transversal|Circular) 
 const SIGLAS_VIA = { Calle: "CL", Carrera: "CR", Diagonal: "DG", Transversal: "TR", Circular: "CIR" };
 const FAMILIA_VIA = { CL: "calle", DG: "calle", CIR: "calle", CR: "carrera", TR: "carrera" };
 const CRUCE_M = 14, ALCANCE_M = 300, LATERAL_M = 45, LADO_M = 12;
-const SERVIDORES_OSM = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
+const SERVIDORES_OSM = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
+const ZONA_PRUEBA = [6.1995, -75.5945, 6.2140, -75.5790]; // Medellín: calles guardadas en calles_prueba.json
+let ultimoError = "";
 let cacheCalles = [];
 try { cacheCalles = JSON.parse(localStorage.getItem("callesOSM") || "[]"); } catch (e) { cacheCalles = []; }
 
@@ -602,21 +604,28 @@ try { cacheCalles = JSON.parse(localStorage.getItem("callesOSM") || "[]"); } cat
 async function callesCerca(p) {
   const hit = cacheCalles.find((c) => metros(c, p) < 350);
   if (hit) return hit.ways;
-  const q = `[out:json][timeout:25];(way["highway"]["name"](around:700,${p.lat},${p.lng});way["highway"]["alt_name"](around:700,${p.lat},${p.lng}););out geom;`;
+  ultimoError = "";
+  const q = `[out:json][timeout:25];way["highway"]["name"~"^(Avenida )?(Calle|Carrera|Diagonal|Transversal|Circular) [0-9]"](around:600,${p.lat},${p.lng});out geom;`;
   for (const url of SERVIDORES_OSM) {
+    const host = new URL(url).host;
     try {
       const ctl = new AbortController();
-      const reloj = setTimeout(() => ctl.abort(), 20000);
+      const reloj = setTimeout(() => ctl.abort(), 25000);
       const r = await fetch(url, { method: "POST", body: "data=" + encodeURIComponent(q), headers: { "Content-Type": "application/x-www-form-urlencoded" }, signal: ctl.signal });
       clearTimeout(reloj);
-      if (!r.ok) continue;
+      if (!r.ok) { ultimoError += `${host}: respondió ${r.status}. `; continue; }
       const j = await r.json();
+      if (j.remark && !j.elements.length) { ultimoError += `${host}: ${String(j.remark).slice(0, 60)}. `; continue; }
       const ways = j.elements.filter((e) => e.type === "way" && e.geometry)
-        .map((e) => ({ n: [e.tags?.name, e.tags?.alt_name].filter(Boolean).join(";"), g: e.geometry.map((x) => [x.lat, x.lon]) }));
+        .map((e) => ({ n: e.tags?.name || "", g: e.geometry.map((x) => [x.lat, x.lon]) }));
       cacheCalles = [...cacheCalles, { lat: p.lat, lng: p.lng, ways }].slice(-6);
       try { localStorage.setItem("callesOSM", JSON.stringify(cacheCalles)); } catch (e) { cacheCalles = cacheCalles.slice(-1); }
       return ways;
-    } catch (e) { /* prueba con el otro servidor */ }
+    } catch (e) { ultimoError += `${host}: ${e.name === "AbortError" ? "no respondió en 25 s" : "no se pudo conectar"}. `; }
+  }
+  // Respaldo: calles de la zona de prueba incluidas con la app
+  if (p.lat > ZONA_PRUEBA[0] && p.lat < ZONA_PRUEBA[2] && p.lng > ZONA_PRUEBA[1] && p.lng < ZONA_PRUEBA[3]) {
+    try { const r = await fetch("calles_prueba.json"); if (r.ok) { ultimoError = ""; return await r.json(); } } catch (e) { /* sigue */ }
   }
   return null;
 }
@@ -722,7 +731,7 @@ async function sugerirDireccion(e) {
   let ways = null;
   try { ways = await callesCerca(e); } catch (x) { ways = null; }
   if (enc !== mio) return;
-  if (!ways) motivo = "No se pudieron traer las calles del mapa (¿sin señal?).";
+  if (!ways) motivo = "No se pudieron traer las calles del mapa. " + (ultimoError || (navigator.onLine ? "" : "El teléfono está sin internet."));
   else {
     const r = calcularVia(enMetros(ways, e));
     if (r) {
@@ -751,7 +760,7 @@ function pintarDireccion() {
   if (enc.dirEstado === "calculando") estado = '<div class="bloque">Calculando la vía y el cruce con las calles del mapa…</div>';
   else if (enc.dirEstado === "ok") estado = `<div class="bloque" style="background:#e8f5e9">Vía: <b>${armarVia(f)}</b> · Cruce: <b>${f.dirCruce || "—"}</b> <span class="tag">(el cruce queda a unos ${enc.dirMetros} m)</span></div>`;
   else if (enc.dirEstado === "fallo") {
-    estado = `<div class="errores">${enc.dirMotivo} ` + (enc.sugerida ? `Se usó la vía del elemento ${enc.sugerida.id} (a ${Math.round(enc.sugerida.d)} m); revisa el cruce.` : "Escribe la vía a mano o toca «Calcular de nuevo».") + "</div>" +
+    estado = `<div class="errores">${enc.dirMotivo} ` + (enc.sugerida ? `Se usó la vía del elemento ${enc.sugerida.id} (a ${Math.round(enc.sugerida.d)} m); revisa el cruce.` : "Escribe la vía a mano o toca «Recalcular».") + "</div>" +
       (f.dirTipo ? `<div class="bloque">Vía: <b>${armarVia(f)}</b></div>` : "");
   }
   const sel = (k, titulo, opciones) => `<div class="campo"><label>${titulo}</label><select data-d="${k}"><option value="">—</option>` +
@@ -760,14 +769,15 @@ function pintarDireccion() {
   cont.innerHTML = `<div class="sec-t">Dirección (opcional)</div>` + estado +
     txt("dirPlaca", 'Número de la placa <span class="tag">lo que dice la puerta, por ejemplo 21</span>', 'inputmode="numeric"') +
     `<div class="bloque">Dirección: <b id="dirVista">${armarDireccion(f) || "—"}</b></div>` +
-    `<div style="display:flex;gap:6px"><button class="sec" id="btnRecalc" style="flex:1">Calcular de nuevo</button><button class="sec" id="btnManual" style="flex:1">${enc.manual ? "Ocultar" : "Corregir la vía"}</button></div>` +
+    `<div style="display:flex;gap:6px">${enc.dirEstado === "ok" ? `<button class="sec" id="btnOk" style="flex:1${enc.dirOk ? ";background:#2e7d32;color:#fff" : ""}">${enc.dirOk ? "✔ Vía y cruce confirmados" : "✔ Es correcto"}</button>` : ""}<button class="sec" id="btnManual" style="flex:1">${enc.manual ? "Ocultar" : "Corregir"}</button><button class="sec" id="btnRecalc" style="flex:1">Recalcular</button></div>` +
     (enc.manual ? sel("dirTipo", "Tipo de vía", VIAS) + txt("dirNumero", "Número de la vía") + sel("dirCuad", "Cuadrante", CUADRANTES.map((c) => [c, c])) + txt("dirCruce", "Cruce (número de la calle o carrera que cruza)") : "");
   cont.querySelectorAll("[data-d]").forEach((x) => {
     const poner = () => { f[x.dataset.d] = x.value; $("dirVista").textContent = armarDireccion(f) || "—"; };
     x.oninput = poner;
     x.onchange = poner;
   });
-  $("btnRecalc").onclick = () => sugerirDireccion(elemento(enc.id));
+  $("btnRecalc").onclick = () => { enc.dirOk = false; sugerirDireccion(elemento(enc.id)); };
+  if ($("btnOk")) $("btnOk").onclick = () => { enc.dirOk = true; pintarDireccion(); };
   $("btnManual").onclick = () => { enc.manual = !enc.manual; pintarDireccion(); };
 }
 

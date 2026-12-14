@@ -1,7 +1,7 @@
 // Guarda la página en el celular para que abra sin señal.
-const VERSION = "prueba-sin-senal-v3";
+const VERSION = "prueba-sin-senal-v4";
 const ESPERA_RED_MS = 4000; // con señal débil, a los 4 s se usa la copia guardada
-const ARCHIVOS = ["./", "index.html", "app.js", "manifest.webmanifest", "icono-192.png", "icono-512.png"];
+const ARCHIVOS = ["./", "index.html", "app.js", "manifest.webmanifest", "icono-192.png", "icono-512.png", "mapa2.html", "calles_prueba.json"];
 
 self.addEventListener("install", (evento) => {
   // "reload": pide los archivos al servidor, no la copia vieja del navegador
