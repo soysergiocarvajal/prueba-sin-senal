@@ -174,7 +174,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 20</div>
+    <div class="nota">Prototipo 21</div>
   </div>
 </div>
 
@@ -518,7 +518,7 @@ function enlazarConectadas() {
 function fichaElemento(e) {
   const corregido = e.gps ? `corregido ${metros(e.gps, e).toFixed(1)} m desde el GPS (±${Math.round(e.gps.precision)} m)` : "sin GPS";
   fichaCon(`${TIPOS[e.tipo].nombre} ${nombre(e)}${esProyectado(e) ? " (proyectado)" : ""}`, `<div class="nota"><b>ID-ESURVEY: ${numeroId(e)}</b> · ${e.lat.toFixed(6)}, ${e.lng.toFixed(6)} · ${corregido}</div>` +
-    (e.tipo === "poste" ? resumenEncuesta(e) : '<div class="nota">Encuesta de este elemento: todavía no está en el prototipo.</div>') + conectadas("el", e.id),
+    (e.tipo === "poste" || e.tipo === "camara" ? resumenEncuesta(e) : '<div class="nota">Encuesta de este elemento: todavía no está en el prototipo.</div>') + conectadas("el", e.id),
     () => eliminarCosa(e, "el"));
   if ($("fEncuesta")) $("fEncuesta").onclick = () => abrirEncuesta(e);
   enlazarConectadas();
@@ -538,14 +538,93 @@ function fichaLinea(l) {
   redibujar([l.id]);
   const [a, b] = [l.puntos[0], l.puntos[l.puntos.length - 1]].map((p) => (p.el ? nombre(elemento(p.el)) : p.pr ? "Pr" + predio(p.pr).numero : "punto libre"));
   fichaCon(`Tramo ${a} – ${b} · ${largo(l.puntos).toFixed(1)} m`,
-    `<div class="nota">${clases}${l.tipo ? " (la escogiste tú)" : " (según la regla)"}</div><select id="fTipo">${opcionesLinea()}</select>`,
+    `<div class="nota">${clases}${l.tipo ? " (la escogiste tú)" : " (según la regla)"}</div><select id="fTipo">${opcionesLinea()}</select>` + resumenTramo(l),
     () => { cambiar(() => { datos.lineas.find((x) => x.id === l.id).eliminado = true; }); avisar("Línea eliminada. Con ↶ la recuperas."); });
+  if ($("fDatos")) $("fDatos").onclick = () => abrirTramo([l.id], 0);
   $("fTipo").value = l.tipo || "";
   $("fTipo").onchange = () => {
     const tipo = $("fTipo").value || null;
     cerrarFicha();
     cambiar(() => { datos.lineas.find((x) => x.id === l.id).tipo = tipo; });
   };
+}
+
+// ---------- Encuestas de cámara (Underground) y de tramos ----------
+const CAMARAS = { "Cámara_Sencilla": "60X80X60", "Cámara_Doble": "120X80X60", "Cámara_Triple": "180X80X60", "Cámara_Redonda": "150X150",
+  "Cámara_Auxiliar": "50X50X60", "Caja_de_Paso": "50X50X60", "Caja_de_Distribución": "40X40X60", "Pedestal": "40X40X60",
+  "Subestación": "N/A", "Transformador_de_piso": "N/A", "Manhole": "N/A", "Cárcamo": "N/A" };
+const CON_DATOS = ["aerea", "canalizada", "canalizada_p", "canastilla", "canastilla_p", "tuberia", "tuberia_p"];
+const enPantalla = (b) => (b || "").replace(/_/g, " ");
+
+function precargarCamara(f) {
+  if (f.obra === "proyectado") Object.assign(f, { estado: "", ocupacion: "0", dimensiones: f.cruceVia === "Cruce de vía" ? "120X80X60" : f.cruceVia ? "60X80X60" : "" });
+  else { if (f.ocupacion === "0" && !f.tocoOcupacion) f.ocupacion = ""; f.dimensiones = CAMARAS[f.cam] || ""; }
+}
+const bloqueCamara = (f) => (f.obra === "proyectado" ? "Cámara_Proyectada" : f.cam || null);
+
+function validar(campos, f) {
+  const mal = {};
+  campos.forEach((k) => { if (!String(f[k] ?? "").trim()) mal[k] = "Falta responder."; });
+  return mal;
+}
+function validarCamara(f) {
+  if (!f.obra) return validar(["obra"], f);
+  const proy = f.obra === "proyectado";
+  const mal = validar(proy ? ["cruceVia", "propietario"] : ["cam", "dimensiones", "pacvi", "propietario", "estado", "ocupacion", "activos", "pasivos", "empalmes", "reservas", "soldada", "apertura"], f);
+  if (!proy && f.pacvi === "Código" && !f.pacviCodigo.trim()) mal.pacviCodigo = "Escribe el código del PACVI.";
+  if (f.propietario === "OTRO" && !f.propietarioOtro.trim()) mal.propietarioOtro = "Escribe el nombre del propietario.";
+  return mal;
+}
+
+const lineaDe = (id) => datos.lineas.find((l) => l.id === id);
+const extremosDe = (l) => [l.puntos[0], l.puntos[l.puntos.length - 1]];
+const nombrePunto = (p) => (p.el ? nombre(elemento(p.el)) : p.pr ? "Pr" + predio(p.pr).numero : "punto libre");
+const largoCalculado = (l) => Math.round(largo(l.puntos)).toFixed(1);
+const entreTorres = (l) => extremosDe(l).every((p) => p.el && elemento(p.el).tipo === "torre");
+function validarTramo(f, clase) {
+  if (clase === "aerea") return validar(["tipoRed", "lineaVista"], f);
+  return validar(clase.endsWith("_p") ? ["material", "ductos", "diametro"] : ["estado", "material", "ductos", "diametro", "ocupacion"], f);
+}
+// Vista previa de ETIQUETA (la arma el agente en el DXF; mismo formato del modelo, sección 4.2.9)
+function etiqueta(f, clase, l) {
+  if (!f.ductos || !f.diametro || !f.material) return "—";
+  const proy = clase.endsWith("_p");
+  const base = `${f.ductos}(${f.diametro}${clase.startsWith("canastilla") ? "cm" : '"'})`;
+  const metrosT = Number(f.longitud || largoCalculado(l)).toFixed(1);
+  return proy ? `<${base}-${metrosT}-${f.material}>` : `${base}${f.ocupacion || "0"}%-${metrosT}-${f.material}`;
+}
+const escHtml = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+
+function abrirTramo(cola, i, nuevo) {
+  const l = lineaDe(cola[i]);
+  const clase = claseLinea(l);
+  const f = { longitud: "", tipoRed: "", lineaVista: "", estado: "", material: "", ductos: "", diametro: "", ocupacion: "", observaciones: "", ...(l.encuesta || {}) };
+  enc = { kind: "linea", id: l.id, f, mal: {}, buscar: "", nuevo: !!nuevo, cola, i };
+  // en la misma ruta, el tramo siguiente arranca con lo respondido en el anterior
+  const antes = i > 0 && lineaDe(cola[i - 1]);
+  if (!l.encuesta && antes?.encuesta && claseLinea(antes) === clase) {
+    Object.assign(f, antes.encuesta, { longitud: "", observaciones: "" });
+    if (!entreTorres(l)) f.tipoRed = f.tipoRed.split("-").filter((x) => x !== "AT").join("-");
+    enc.copiado = true;
+  }
+  if (clase.endsWith("_p")) Object.assign(f, { estado: "", ocupacion: "0" });
+  cerrarFicha();
+  const [a, b] = extremosDe(l).map(nombrePunto);
+  $("encTitulo").textContent = `${LINEAS[clase].nombre} ${a} – ${b}` + (cola.length > 1 ? ` · tramo ${i + 1} de ${cola.length}` : "") + (nuevo ? " (obligatoria)" : "");
+  $("encCancelar").textContent = nuevo ? "No guardar la ruta" : "Cancelar";
+  $("encuesta").hidden = false;
+  pintarEncuesta();
+  $("encBody").scrollTop = 0;
+}
+
+function resumenTramo(l) {
+  const r = l.encuesta, clase = claseLinea(l);
+  if (!CON_DATOS.includes(clase)) return "";
+  if (!r) return '<div class="nota">Datos del tramo: sin llenar.</div><button id="fDatos">Llenar datos del tramo</button>';
+  const filas = [["Longitud", (r.longitud ? Number(r.longitud).toFixed(1) : largoCalculado(l)) + " m"]].concat(clase === "aerea"
+    ? [["Tipo de red", r.tipoRed], ["Línea de vista", r.lineaVista]]
+    : [["Etiqueta", escHtml(etiqueta(r, clase, l))], ["Estado", r.estado || "—"]]);
+  return `<div class="resumen">${filas.map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join("")}</div><button id="fDatos">Editar datos del tramo</button>`;
 }
 
 // ---------- Encuesta del poste ----------
@@ -820,7 +899,8 @@ function precargar(f) {
 function nuevaEncuesta() {
   return { obra: "", estructura: "", trf: "No", material: "", altura: "", carga: "", pacvi: "", pacviCodigo: "", propietario: "", propietarioOtro: "",
     estado: "", alumbrado: "", tipoPoste: "", maniobra: "No", trfCodigo: "", trfCodigoValor: "", ocupacion: "", continuidad: "", finRed: "",
-    cruceta: "", crucetaTipo: "", bajante: "", activos: "", pasivos: "", empalmes: "", reservas: "", direccion: "", dirTipo: "", dirNumero: "", dirCuad: "", dirCruce: "", dirPlaca: "", observaciones: "" };
+    cruceta: "", crucetaTipo: "", bajante: "", activos: "", pasivos: "", empalmes: "", reservas: "", direccion: "", dirTipo: "", dirNumero: "", dirCuad: "", dirCruce: "", dirPlaca: "", observaciones: "",
+    cam: "", cruceVia: "", dimensiones: "", soldada: "", apertura: "" };
 }
 
 function validarPoste(f) {
@@ -849,13 +929,13 @@ function validarPoste(f) {
 }
 
 function abrirEncuesta(e, nuevo) {
-  enc = { id: e.id, f: { ...nuevaEncuesta(), ...(e.encuesta || {}) }, mal: {}, buscar: "", nuevo: !!nuevo };
+  enc = { kind: e.tipo === "camara" ? "camara" : "poste", id: e.id, f: { ...nuevaEncuesta(), ...(e.encuesta || {}) }, mal: {}, buscar: "", nuevo: !!nuevo };
   const g = enc.f;
   const e0 = elemento(e.id);
   if (!g.estructuraSel && g.estructura) g.estructuraSel = g.estructura === "concreto" && g.altura && g.carga ? `concreto|${g.altura}|${g.carga}` : g.estructura;
   if (g.estructura === "concreto") { g.preAltura = g.preAltura || g.altura; g.preCarga = g.preCarga || g.carga; }
   cerrarFicha();
-  $("encTitulo").textContent = `Encuesta · Poste ${nombre(e)}${nuevo ? " (obligatoria)" : ""}`;
+  $("encTitulo").textContent = `Encuesta · ${TIPOS[e.tipo].nombre} ${nombre(e)}${nuevo ? " (obligatoria)" : ""}`;
   $("encCancelar").textContent = nuevo ? "No sembrar" : "Cancelar";
   $("encuesta").hidden = false;
   pintarEncuesta();
@@ -879,6 +959,70 @@ function pintarEncuesta() {
 
   let h = "";
   if (Object.keys(mal).length) h += `<div class="errores"><b>Faltan ${Object.keys(mal).length} respuestas.</b> Están marcadas en rojo.</div>`;
+  const htmlPropietario = () => { let h = "";
+  h += `<div class="sec-t">Propietario</div>`;
+  h += `<div class="campo${err("propietario")}"><label>PROPIETARIO <span class="tag">escribe y la lista se cierra</span></label>` +
+    `<input type="text" id="busca" placeholder="${f.propietario || "Buscar…"}" value="${enc.buscar.replace(/"/g, "&quot;")}">` +
+    (f.propietario ? `<div class="nota">Escogido: <b>${f.propietario}</b></div>` : "") +
+    `<div class="lista-prop">${filtro ? coincide.map(([n, w]) => `<button data-prop="${n}">${n}${w ? ` <span class="tag">${w}</span>` : ""}</button>`).join("") : ""}</div>${msg("propietario")}</div>`;
+  if (f.propietario === "OTRO") h += campo("propietarioOtro", "Nombre del propietario", "");
+
+  return h; };
+  const htmlObs = () => { let h = "";
+  h += `<div class="sec-t">Otros</div>`;
+  h += `<div class="campo"><label>OBSERVACIONES <span class="tag">opcional</span></label><textarea rows="3" data-t="observaciones">${f.observaciones}</textarea>` +
+    `<button class="sec" id="btnDictar" style="margin-top:6px;width:100%">${escucha ? "⏹ Parar el dictado" : "🎤 Dictar con la voz"}</button><div class="nota" id="notaDictado"></div></div>`;
+  h += `<div class="nota">Fotos: aún no están en el prototipo.</div>`;
+
+  return h; };
+  const htmlCamara = () => {
+    let c = `<div class="sec-t">Qué cámara es</div>`;
+    c += opc("obra", [["existente", "Existente"], ["proyectado", "Proyectada"]], "", { titulo: "¿Existente o proyectada?" });
+    if (!f.obra) return c;
+    if (proy) c += opc("cruceVia", [["Misma acera"], ["Cruce de vía"]], "define las dimensiones", { titulo: "¿La canalización va por…?" });
+    else c += `<div class="campo${err("cam")}"><label>Tipo <span class="tag">llena las dimensiones</span></label><select id="selCamara"><option value="">Escoge…</option>` +
+      Object.keys(CAMARAS).map((k) => `<option value="${k}"${f.cam === k ? " selected" : ""}>${enPantalla(k)}</option>`).join("") + `</select>${msg("cam")}</div>`;
+    c += `<div class="bloque">Bloque que usará el agente: <b>${bloqueCamara(f) || "—"}</b></div>`;
+    if (!proy) {
+      c += campo("dimensiones", "DIMENSIONES", "precargado", "text", true);
+      c += codigoONV("pacvi", "pacviCodigo", "PACVI");
+    }
+    c += htmlPropietario();
+    if (!proy) {
+      c += `<div class="sec-t">Estado</div>`;
+      c += opc("estado", [["Bueno"], ["Malo"]], "", { titulo: "ESTADO" }) + (f.estado === "Malo" ? '<div class="nota">Con «Malo» la app insertará una nota de estado en el dibujo.</div>' : "");
+      c += campo("ocupacion", "PORCENTAJE_DE_OCUPACIÓN", "número", "number");
+      c += opc("soldada", si, "", { titulo: "CÁMARA_SOLDADA" }) + opc("apertura", si, "", { titulo: "SE_REALIZA_APERTURA" });
+      c += `<div class="sec-t">Cantidades</div>`;
+      c += campo("activos", "ELEMENTOS_ACTIVOS", "número", "number") + campo("pasivos", "ELEMENTOS_PASIVOS", "número", "number") +
+        campo("empalmes", "EMPALMES_EXISTENTES", "número", "number") + campo("reservas", "RESERVAS_EXISTENTES", "número", "number");
+    }
+    c += '<div id="bloqueDir"></div>';
+    return c + htmlObs();
+  };
+  const htmlTramo = () => {
+    const l = lineaDe(enc.id), clase = claseLinea(l), p = clase.endsWith("_p");
+    let c = enc.copiado ? '<div class="bloque">Copiado del tramo anterior: revisa y guarda.</div>' : "";
+    c += `<div class="sec-t">Tramo</div><div class="campo"><label>LONGITUD (m) <span class="tag">calculada; corrígela si mides otra</span></label>` +
+      `<input type="number" inputmode="decimal" data-t="longitud" class="pre" value="${f.longitud || largoCalculado(l)}"></div>`;
+    if (clase === "aerea") {
+      const redes = (entreTorres(l) ? ["AT"] : []).concat(["MT", "BT", "LT"]);
+      c += `<div class="campo${err("tipoRed")}"><label>TIPO_DE_RED <span class="tag">una o varias</span></label><div class="opc">` +
+        redes.map((r) => `<button data-red="${r}" class="${f.tipoRed.split("-").includes(r) ? "on" : ""}">${r}</button>`).join("") + `</div>${msg("tipoRed")}</div>`;
+      c += opc("lineaVista", si, "", { titulo: "LÍNEA_DE_VISTA" });
+    } else {
+      if (!p) c += opc("estado", [["Bueno"], ["Malo"]], "", { titulo: "ESTADO" });
+      c += opc("material", [["PVC"], ["FBC"], ["EMT"], ["GI"], ["MT"]], "", { titulo: "MATERIAL" });
+      c += campo("ductos", "NÚMERO_DUCTOS", "número", "number");
+      c += campo("diametro", "DIÁMETROS", clase.startsWith("canastilla") ? "ancho en cm" : "en pulgadas", "number");
+      if (!p) c += campo("ocupacion", "PORCENTAJE_DE_OCUPACIÓN", "número", "number");
+      c += `<div class="bloque">ETIQUETA: <b id="vistaEtiqueta">${escHtml(etiqueta(f, clase, l))}</b></div>`;
+    }
+    return c + htmlObs();
+  };
+  if (enc.kind === "camara") h += htmlCamara();
+  else if (enc.kind === "linea") h += htmlTramo();
+  else {
   h += `<div class="sec-t">Qué poste es</div>`;
   h += opc("obra", [["existente", "Existente"], ["proyectado", "Proyectado"]], "(supuesto: define el bloque)", { titulo: "¿Existente o proyectado?" });
   if (!proy) {
@@ -902,12 +1046,7 @@ function pintarEncuesta() {
   h += codigoONV("pacvi", "pacviCodigo", "PACVI");
 
   }
-  h += `<div class="sec-t">Propietario</div>`;
-  h += `<div class="campo${err("propietario")}"><label>PROPIETARIO <span class="tag">escribe y la lista se cierra</span></label>` +
-    `<input type="text" id="busca" placeholder="${f.propietario || "Buscar…"}" value="${enc.buscar.replace(/"/g, "&quot;")}">` +
-    (f.propietario ? `<div class="nota">Escogido: <b>${f.propietario}</b></div>` : "") +
-    `<div class="lista-prop">${filtro ? coincide.map(([n, w]) => `<button data-prop="${n}">${n}${w ? ` <span class="tag">${w}</span>` : ""}</button>`).join("") : ""}</div>${msg("propietario")}</div>`;
-  if (f.propietario === "OTRO") h += campo("propietarioOtro", "Nombre del propietario", "");
+  h += htmlPropietario();
 
   if (!proy) {
   h += `<div class="sec-t">Estado y red</div>`;
@@ -925,10 +1064,8 @@ function pintarEncuesta() {
 
   }
   h += '<div id="bloqueDir"></div>';
-  h += `<div class="sec-t">Otros</div>`;
-  h += `<div class="campo"><label>OBSERVACIONES <span class="tag">opcional</span></label><textarea rows="3" data-t="observaciones">${f.observaciones}</textarea>` +
-    `<button class="sec" id="btnDictar" style="margin-top:6px;width:100%">${escucha ? "⏹ Parar el dictado" : "🎤 Dictar con la voz"}</button><div class="nota" id="notaDictado"></div></div>`;
-  h += `<div class="nota">Fotos: aún no están en el prototipo.</div>`;
+  h += htmlObs();
+  }
 
   const y = $("encBody").scrollTop;
   $("encBody").innerHTML = h;
@@ -937,12 +1074,26 @@ function pintarEncuesta() {
   const cuerpo = $("encBody");
   cuerpo.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => {
     f[b.dataset.k] = f[b.dataset.k] === b.dataset.v ? "" : b.dataset.v;
-    if (["obra", "trf"].includes(b.dataset.k)) precargar(f);
+    if (enc.kind === "poste" && ["obra", "trf"].includes(b.dataset.k)) precargar(f);
+    if (enc.kind === "camara" && ["obra", "cruceVia"].includes(b.dataset.k)) precargarCamara(f);
     delete mal[b.dataset.k];
     pintarEncuesta();
   }));
   cuerpo.querySelectorAll("[data-t]").forEach((i) => (i.oninput = () => { f[i.dataset.t] = i.value; delete mal[i.dataset.t]; if (i.dataset.t === "ocupacion") f.tocoOcupacion = true; if (["altura", "carga"].includes(i.dataset.t)) $("encBody").querySelector(".bloque b").textContent = bloqueDe(f) === "NO_EXISTE" ? "⚠ no existe esa combinación" : bloqueDe(f) || "—"; }));
-    $("btnDictar").onclick = dictar;
+  if ($("btnDictar")) $("btnDictar").onclick = dictar;
+  if (enc.kind === "linea") cuerpo.querySelectorAll("[data-t]").forEach((i) => i.addEventListener("input", () => {
+    const l = lineaDe(enc.id);
+    if ($("vistaEtiqueta")) $("vistaEtiqueta").textContent = etiqueta(f, claseLinea(l), l);
+  }));
+  cuerpo.querySelectorAll("[data-red]").forEach((b) => (b.onclick = () => {
+    const puestas = new Set(f.tipoRed.split("-").filter(Boolean));
+    puestas.has(b.dataset.red) ? puestas.delete(b.dataset.red) : puestas.add(b.dataset.red);
+    f.tipoRed = ["AT", "MT", "BT", "LT"].filter((r) => puestas.has(r)).join("-");   // siempre en este orden
+    delete mal.tipoRed;
+    pintarEncuesta();
+  }));
+  const selCam = $("selCamara");
+  if (selCam) selCam.onchange = () => { f.cam = selCam.value; delete mal.cam; delete mal.dimensiones; precargarCamara(f); pintarEncuesta(); };
   const sel = $("selEstructura");
   if (sel) sel.onchange = () => {
     const [base, a, c] = sel.value.split("|");
@@ -986,7 +1137,8 @@ function dictar() {
 
 function guardarEncuesta() {
   if (escucha) escucha.stop();
-  enc.mal = validarPoste(enc.f);
+  const kind = enc.kind;
+  enc.mal = kind === "linea" ? validarTramo(enc.f, claseLinea(lineaDe(enc.id))) : kind === "camara" ? validarCamara(enc.f) : validarPoste(enc.f);
   if (Object.keys(enc.mal).length) {
     pintarEncuesta();
     const primero = $("encBody").querySelector(".mal");
@@ -994,10 +1146,14 @@ function guardarEncuesta() {
     return;
   }
   const { id } = enc;
-  let respuestas = { ...enc.f, bloque: bloqueDe(enc.f), t: Date.now() };
+  if (kind === "linea") return guardarTramo();
+  let respuestas = { ...enc.f, bloque: kind === "camara" ? bloqueCamara(enc.f) : bloqueDe(enc.f), t: Date.now() };
   ["tocoOcupacion", "preAltura", "preCarga"].forEach((k) => delete respuestas[k]);
   respuestas.direccion = armarDireccion(respuestas) || respuestas.direccion;
-  if (respuestas.obra === "proyectado") {   // en proyectado solo cuenta el propietario; lo demás queda vacío
+  if (kind === "camara" && respuestas.obra === "proyectado") {
+    const { obra, bloque, t, cruceVia, dimensiones, ocupacion, propietario, propietarioOtro, direccion, dirTipo, dirNumero, dirCuad, dirCruce, dirPlaca, observaciones } = respuestas;
+    respuestas = { obra, bloque, t, cruceVia, dimensiones, ocupacion, propietario, propietarioOtro, direccion, dirTipo, dirNumero, dirCuad, dirCruce, dirPlaca, observaciones };
+  } else if (respuestas.obra === "proyectado") {   // en proyectado solo cuenta el propietario; lo demás queda vacío
     const { obra, bloque, t, material, altura, carga, ocupacion, propietario, propietarioOtro, direccion, dirTipo, dirNumero, dirCuad, dirCruce, dirPlaca, observaciones } = respuestas;
     respuestas = { obra, bloque, t, material, altura, carga, ocupacion, propietario, propietarioOtro, direccion, dirTipo, dirNumero, dirCuad, dirCruce, dirPlaca, observaciones };
   }
@@ -1009,15 +1165,35 @@ function guardarEncuesta() {
     elemento(id).encuesta = respuestas;
     guardar();
     redibujar();
-    return avisar("Poste y encuesta guardados. Siembra el siguiente.");
+    return avisar(kind === "camara" ? "Cámara y encuesta guardadas. Siembra la siguiente." : "Poste y encuesta guardados. Siembra el siguiente.");
   }
   cambiar(() => { elemento(id).encuesta = respuestas; });
   avisar("Encuesta guardada.");
 }
 
+function guardarTramo() {
+  const { id, f, nuevo, cola, i } = enc;
+  const l = lineaDe(id);
+  const respuestas = { ...f, longitud: f.longitud === largoCalculado(l) ? "" : f.longitud, t: Date.now() };
+  $("encuesta").hidden = true;
+  enc = null;
+  if (!nuevo) { cambiar(() => { lineaDe(id).encuesta = respuestas; }); return avisar("Datos del tramo guardados."); }
+  l.encuesta = respuestas;   // la ruta y sus datos cuentan como una sola acción: un ↶ quita todo
+  guardar();
+  redibujar();
+  if (i + 1 < cola.length) return abrirTramo(cola, i + 1, true);
+  avisar("Ruta guardada. Traza la siguiente.");
+}
+
 function resumenEncuesta(e) {
   const r = e.encuesta;
   if (!r) return '<div class="nota">Encuesta: sin llenar.</div><button id="fEncuesta">Llenar encuesta</button>';
+  if (e.tipo === "camara") {
+    const filas = [["Bloque", r.bloque], ["Propietario", r.propietario === "OTRO" ? "OTRO: " + r.propietarioOtro : r.propietario], ["Dimensiones", r.dimensiones]]
+      .concat(r.obra === "proyectado" ? [] : [["PACVI", r.pacvi === "Código" ? r.pacviCodigo : "NV"], ["Estado", r.estado], ["Ocupación", r.ocupacion + " %"]])
+      .concat([["Dirección", r.direccion || "—"]]);
+    return `<div class="resumen">${filas.map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join("")}</div><button id="fEncuesta">Editar encuesta</button>`;
+  }
   if (r.obra === "proyectado") return `<div class="resumen"><div><span>Bloque</span><b>${r.bloque}</b></div><div><span>Propietario</span><b>${r.propietario === "OTRO" ? "OTRO: " + r.propietarioOtro : r.propietario}</b></div><div><span>Dirección</span><b>${r.direccion || "—"}</b></div></div><button id="fEncuesta">Editar encuesta</button>`;
   const filas = [["Bloque", r.bloque], ["Propietario", r.propietario === "OTRO" ? "OTRO: " + r.propietarioOtro : r.propietario], ["Altura / carga", `${r.altura} m / ${r.carga} kgf`],
     ["PACVI", r.pacvi === "Código" ? r.pacviCodigo : "NV"], ["Estado", r.estado || "—"], ["Tipo", r.tipoPoste], ["Ocupación", r.ocupacion + " %"],
@@ -1027,7 +1203,7 @@ function resumenEncuesta(e) {
 
 $("encCancelar").onclick = () => {
   if (escucha) escucha.stop();
-  const nuevo = enc?.nuevo;
+  const nuevo = enc?.nuevo, kind = enc?.kind;
   $("encuesta").hidden = true;
   enc = null;
   if (nuevo && pasado.length) {
@@ -1035,7 +1211,7 @@ $("encCancelar").onclick = () => {
     datos = JSON.parse(pasado.pop());
     guardar();
     redibujar();
-    avisar("Poste no sembrado.");
+    avisar(kind === "linea" ? "Ruta no guardada." : kind === "camara" ? "Cámara no sembrada." : "Poste no sembrado.");
   }
 };
 $("encGuardar").onclick = guardarEncuesta;
@@ -1059,7 +1235,8 @@ function revisar() {
   const lista = (titulo, cosas) => cosas.length ? `<div><b>${titulo}</b><ul>${cosas.map((c) => `<li>${c}</li>`).join("")}</ul></div>` : "";
   const html = lista("Sin conectar (no dejaría entregar)", sueltos.map(conCercano)) +
     lista("Predios sin acometida (solo vale en reserva, lote o parque)", sinAcometida.map((p) => "Pr" + p.numero)) +
-    lista("Postes con la encuesta sin llenar", elementos.filter((e) => e.tipo === "poste" && !e.encuesta).map(nombre));
+    lista("Postes y cámaras con la encuesta sin llenar", elementos.filter((e) => (e.tipo === "poste" || e.tipo === "camara") && !e.encuesta).map(nombre)) +
+    lista("Tramos sin datos", lineas.filter((l) => CON_DATOS.includes(claseLinea(l)) && !l.encuesta).map((l) => extremosDe(l).map(nombrePunto).join(" – ")));
   redibujar([...sueltos, ...sinAcometida].map((x) => x.id));
   abrirFicha((html || "<b>No hay nada pendiente por revisar.</b>") + '<div class="botones"><button class="sec" id="fCerrar">Cerrar</button></div>');
   $("fCerrar").onclick = () => { cerrarFicha(); redibujar(); };
@@ -1115,6 +1292,7 @@ function partir(corte, e, p, grupo) {
   l.puntos = [...l.puntos.slice(0, corte.i + 1), v];
   l.tipo = clase;
   l.grupo = grupo;
+  if (l.encuesta) { l.encuesta = { ...l.encuesta, longitud: "" }; otra.encuesta = { ...l.encuesta }; }
   datos.lineas.push(otra);
   return [l, otra];
 }
@@ -1147,7 +1325,7 @@ function sembrar(tipo) {
   const plan = planDividir(e);
   cambiar(() => { e.esid = nuevoId(); datos.elementos.push(e); if (plan) plan.hacer(); });
   const mala = !yo || yo.precision > MALA_GPS_M;
-  if (tipo === "poste") return abrirEncuesta(elemento(e.id), true);
+  if (tipo === "poste" || tipo === "camara") return abrirEncuesta(elemento(e.id), true);
   avisar(`${TIPOS[tipo].nombre} ${nombre(e)} sembrado.` + (plan ? " " + plan.texto : "") +
     (cerca ? ` Ojo: ${nombre(cerca)} está a ${metros(c, cerca).toFixed(1)} m.` : "") +
     (!yo ? " Sin GPS: revisa la posición." : mala ? ` GPS con precisión baja (±${Math.round(yo.precision)} m): revisa la posición.` : ""), mala || !!cerca);
@@ -1200,6 +1378,7 @@ function guardarPosicion() {
   if (distancia > 0.05) {
     // se guarda la posición anterior: el censo original no se pierde
     e.historial = [...(e.historial || []), { t: Date.now(), lat: original.lat, lng: original.lng }];
+    datos.lineas.forEach((l) => { if (l.encuesta && l.puntos.some((x) => x.el === id)) l.encuesta.longitud = ""; });
     pasado.push(antes);
     futuro.length = 0;
     guardar();
@@ -1435,6 +1614,8 @@ function guardarTrazo() {
   const total = largo(trazo);
   cambiar(() => datos.lineas.push(...nuevas));
   reiniciarTrazo();
+  const cola = nuevas.filter((l) => CON_DATOS.includes(claseLinea(l))).map((l) => l.id);
+  if (cola.length) return abrirTramo(cola, 0, true);
   avisar(nuevas.length > 1 ? `${nuevas.length} tramos guardados: ${total.toFixed(1)} m` : `Tramo guardado: ${total.toFixed(1)} m`);
 }
 
