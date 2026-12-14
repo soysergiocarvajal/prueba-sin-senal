@@ -174,7 +174,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 21</div>
+    <div class="nota">Prototipo 22</div>
   </div>
 </div>
 
@@ -505,7 +505,7 @@ function conectadas(clave, id) {
   return '<div class="nota">Líneas conectadas (toca una para verla):</div>' + lista.map((l) => {
     const otro = [l.puntos[0], l.puntos[l.puntos.length - 1]].find((p) => p[clave] !== id) || {};
     const destino = otro.el ? nombre(elemento(otro.el)) : otro.pr ? "Pr" + predio(otro.pr).numero : "punto libre";
-    return `<button class="sec vecina" data-id="${l.id}">${muestra(claseLinea(l))} ${LINEAS[claseLinea(l)].nombre} a ${destino} · ${largo(l.puntos).toFixed(1)} m</button>`;
+    return `<button class="sec vecina" data-id="${l.id}">${muestra(claseLinea(l))} ${LINEAS[claseLinea(l)].nombre} a ${destino} · ${longitudDe(l)} m</button>`;
   }).join("");
 }
 
@@ -537,7 +537,7 @@ function fichaLinea(l) {
   const clases = [...new Set(tramos(l.puntos, l.tipo).map((t) => LINEAS[t.clase].nombre))].join(", ");
   redibujar([l.id]);
   const [a, b] = [l.puntos[0], l.puntos[l.puntos.length - 1]].map((p) => (p.el ? nombre(elemento(p.el)) : p.pr ? "Pr" + predio(p.pr).numero : "punto libre"));
-  fichaCon(`Tramo ${a} – ${b} · ${largo(l.puntos).toFixed(1)} m`,
+  fichaCon(`Tramo ${a} – ${b} · ${longitudDe(l)} m`,
     `<div class="nota">${clases}${l.tipo ? " (la escogiste tú)" : " (según la regla)"}</div><select id="fTipo">${opcionesLinea()}</select>` + resumenTramo(l),
     () => { cambiar(() => { datos.lineas.find((x) => x.id === l.id).eliminado = true; }); avisar("Línea eliminada. Con ↶ la recuperas."); });
   if ($("fDatos")) $("fDatos").onclick = () => abrirTramo([l.id], 0);
@@ -579,7 +579,10 @@ function validarCamara(f) {
 const lineaDe = (id) => datos.lineas.find((l) => l.id === id);
 const extremosDe = (l) => [l.puntos[0], l.puntos[l.puntos.length - 1]];
 const nombrePunto = (p) => (p.el ? nombre(elemento(p.el)) : p.pr ? "Pr" + predio(p.pr).numero : "punto libre");
-const largoCalculado = (l) => Math.round(largo(l.puntos)).toFixed(1);
+const BAJANTE_M = "8.0";   // medida estándar del tubo bajante (poste - cámara)
+const posteACamara = (a, b) => [a, b].map((x) => x?.el && elemento(x.el).tipo).sort().join() === "camara,poste";
+const largoCalculado = (l) => (posteACamara(...extremosDe(l)) ? BAJANTE_M : Math.round(largo(l.puntos)).toFixed(1));
+const longitudDe = (l) => Number(l.encuesta?.longitud || (posteACamara(...extremosDe(l)) ? BAJANTE_M : largo(l.puntos))).toFixed(1);
 const entreTorres = (l) => extremosDe(l).every((p) => p.el && elemento(p.el).tipo === "torre");
 function validarTramo(f, clase) {
   if (clase === "aerea") return validar(["tipoRed", "lineaVista"], f);
@@ -595,15 +598,15 @@ function etiqueta(f, clase, l) {
 }
 const escHtml = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
 
+let inicioTramo = null, ultimoTramo = null;   // para cancelar y para arrancar con lo del tramo anterior
 function abrirTramo(cola, i, nuevo) {
   const l = lineaDe(cola[i]);
   const clase = claseLinea(l);
   const f = { longitud: "", tipoRed: "", lineaVista: "", estado: "", material: "", ductos: "", diametro: "", ocupacion: "", observaciones: "", ...(l.encuesta || {}) };
   enc = { kind: "linea", id: l.id, f, mal: {}, buscar: "", nuevo: !!nuevo, cola, i };
   // en la misma ruta, el tramo siguiente arranca con lo respondido en el anterior
-  const antes = i > 0 && lineaDe(cola[i - 1]);
-  if (!l.encuesta && antes?.encuesta && claseLinea(antes) === clase) {
-    Object.assign(f, antes.encuesta, { longitud: "", observaciones: "" });
+  if (nuevo && !l.encuesta && ultimoTramo?.clase === clase) {
+    Object.assign(f, ultimoTramo.datos, { longitud: "", observaciones: "" });
     if (!entreTorres(l)) f.tipoRed = f.tipoRed.split("-").filter((x) => x !== "AT").join("-");
     enc.copiado = true;
   }
@@ -611,7 +614,7 @@ function abrirTramo(cola, i, nuevo) {
   cerrarFicha();
   const [a, b] = extremosDe(l).map(nombrePunto);
   $("encTitulo").textContent = `${LINEAS[clase].nombre} ${a} – ${b}` + (cola.length > 1 ? ` · tramo ${i + 1} de ${cola.length}` : "") + (nuevo ? " (obligatoria)" : "");
-  $("encCancelar").textContent = nuevo ? "No guardar la ruta" : "Cancelar";
+  $("encCancelar").textContent = nuevo ? "No guardar el tramo" : "Cancelar";
   $("encuesta").hidden = false;
   pintarEncuesta();
   $("encBody").scrollTop = 0;
@@ -978,7 +981,6 @@ function pintarEncuesta() {
   const htmlCamara = () => {
     let c = `<div class="sec-t">Qué cámara es</div>`;
     c += opc("obra", [["existente", "Existente"], ["proyectado", "Proyectada"]], "", { titulo: "¿Existente o proyectada?" });
-    if (!f.obra) return c;
     if (proy) c += opc("cruceVia", [["Misma acera"], ["Cruce de vía"]], "define las dimensiones", { titulo: "¿La canalización va por…?" });
     else c += `<div class="campo${err("cam")}"><label>Tipo <span class="tag">llena las dimensiones</span></label><select id="selCamara"><option value="">Escoge…</option>` +
       Object.keys(CAMARAS).map((k) => `<option value="${k}"${f.cam === k ? " selected" : ""}>${enPantalla(k)}</option>`).join("") + `</select>${msg("cam")}</div>`;
@@ -1178,11 +1180,12 @@ function guardarTramo() {
   $("encuesta").hidden = true;
   enc = null;
   if (!nuevo) { cambiar(() => { lineaDe(id).encuesta = respuestas; }); return avisar("Datos del tramo guardados."); }
-  l.encuesta = respuestas;   // la ruta y sus datos cuentan como una sola acción: un ↶ quita todo
+  l.encuesta = respuestas;   // el tramo y sus datos cuentan como una sola acción: un ↶ quita los dos
+  ultimoTramo = { clase: claseLinea(l), datos: respuestas };
   guardar();
   redibujar();
   if (i + 1 < cola.length) return abrirTramo(cola, i + 1, true);
-  avisar("Ruta guardada. Traza la siguiente.");
+  avisar(modo === "linea" && trazo.length ? "Tramo guardado. Sigue hasta el próximo elemento." : "Tramo guardado.");
 }
 
 function resumenEncuesta(e) {
@@ -1190,7 +1193,8 @@ function resumenEncuesta(e) {
   if (!r) return '<div class="nota">Encuesta: sin llenar.</div><button id="fEncuesta">Llenar encuesta</button>';
   if (e.tipo === "camara") {
     const filas = [["Bloque", r.bloque], ["Propietario", r.propietario === "OTRO" ? "OTRO: " + r.propietarioOtro : r.propietario], ["Dimensiones", r.dimensiones]]
-      .concat(r.obra === "proyectado" ? [] : [["PACVI", r.pacvi === "Código" ? r.pacviCodigo : "NV"], ["Estado", r.estado], ["Ocupación", r.ocupacion + " %"]])
+      .concat(r.obra === "proyectado" ? [] : [["PACVI", r.pacvi === "Código" ? r.pacviCodigo : "NV"], ["Estado", r.estado], ["Ocupación", r.ocupacion + " %"], ["Cámara soldada", r.soldada], ["Se realiza apertura", r.apertura],
+        ["Elementos activos / pasivos", `${r.activos} / ${r.pasivos}`], ["Empalmes / reservas", `${r.empalmes} / ${r.reservas}`]])
       .concat([["Dirección", r.direccion || "—"]]);
     return `<div class="resumen">${filas.map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join("")}</div><button id="fEncuesta">Editar encuesta</button>`;
   }
@@ -1211,7 +1215,8 @@ $("encCancelar").onclick = () => {
     datos = JSON.parse(pasado.pop());
     guardar();
     redibujar();
-    avisar(kind === "linea" ? "Ruta no guardada." : kind === "camara" ? "Cámara no sembrada." : "Poste no sembrado.");
+    if (kind === "linea" && modo === "linea") { trazo = [inicioTramo]; pintarTrazo(); pintarBarra(); }
+    avisar(kind === "linea" ? "Tramo no guardado." : kind === "camara" ? "Cámara no sembrada." : "Poste no sembrado.");
   }
 };
 $("encGuardar").onclick = guardarEncuesta;
@@ -1574,6 +1579,7 @@ function reiniciarTrazo() {
 }
 
 function salirModo() {
+  ultimoTramo = null;
   if (movimiento) {
     datos = JSON.parse(movimiento.antes);
     movimiento = null;
@@ -1595,6 +1601,8 @@ function agregarVertice() {
   if (anterior && metros(anterior, nuevo) < 0.3) return avisar("Ese punto ya está. Mueve el mapa.");
   trazo.push(nuevo);
   pintarTrazo();
+  // al llegar a otro elemento o predio, el tramo queda insertado y pide su encuesta
+  if (modo === "linea" && trazo.length > 1 && claseDe(nuevo)) guardarTrazo();
 }
 
 function guardarTrazo() {
@@ -1608,15 +1616,19 @@ function guardarTrazo() {
     avisar("Toca el lado que da a la calle.");
     return;
   }
-  const tipo = $("selLinea").value || null;
+  let tipo = $("selLinea").value || null;
+  const inicio = trazo[0], fin = trazo[trazo.length - 1];
+  // entre un poste y una cámara la conexión siempre es canalizada
+  if (posteACamara(inicio, fin) && !["canalizada", "canalizada_p"].includes(tipo)) tipo = null;
   if (tramos(trazo, tipo).some((t) => t.clase === "sin")) return avisar("La app no sabe qué línea es. Escógela en «Tipo de línea».", true);
   const nuevas = separarLinea(trazo.slice(), tipo, Date.now());
-  const total = largo(trazo);
   cambiar(() => datos.lineas.push(...nuevas));
   reiniciarTrazo();
+  // la siguiente línea arranca en el elemento donde terminó esta
+  if (fin.el) { trazo = [fin]; pintarTrazo(); pintarBarra(); }
   const cola = nuevas.filter((l) => CON_DATOS.includes(claseLinea(l))).map((l) => l.id);
-  if (cola.length) return abrirTramo(cola, 0, true);
-  avisar(nuevas.length > 1 ? `${nuevas.length} tramos guardados: ${total.toFixed(1)} m` : `Tramo guardado: ${total.toFixed(1)} m`);
+  if (cola.length) { inicioTramo = inicio; return abrirTramo(cola, 0, true); }
+  avisar(`Tramo guardado: ${longitudDe(nuevas[0])} m`);
 }
 
 // Distancia de un punto a un lado del contorno, en metros
