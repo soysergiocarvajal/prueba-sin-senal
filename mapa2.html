@@ -174,7 +174,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 24</div>
+    <div class="nota">Prototipo 25</div>
   </div>
 </div>
 
@@ -425,6 +425,10 @@ function redibujar(marcados = []) {
     poner(new google.maps.Polyline({ map: mapa, path: [a, b], strokeColor: COLOR_PREDIO, strokeWeight: 5, clickable: false, zIndex: 2 }));
     p.vertices.forEach((v) => poner(punto(v, false, COLOR_PREDIO)));
     poner(punto(p.centro, true, "#d50000"));
+    if (p.encuesta?.reserva) {
+      const medio = { lat: p.vertices.reduce((t, v) => t + v.lat, 0) / p.vertices.length, lng: p.vertices.reduce((t, v) => t + v.lng, 0) / p.vertices.length };
+      poner(new google.maps.Marker({ map: mapa, position: medio, clickable: false, zIndex: 3, icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 }, label: { text: "RESERVA", color: "#ffffff", fontSize: "11px", fontWeight: "700", className: "rotulo" } }));
+    }
   });
 
   pintarLineas(marcados);
@@ -448,8 +452,9 @@ function redibujar(marcados = []) {
 
 function contar() {
   const p = vivos(datos.predios).length, i = vivos(datos.elementos).filter((e) => e.tipo !== "cruce").length, l = vivos(datos.lineas).length;
-  $("contador").textContent = `Predios ${p} · HHPP — · Infra ${i} · Líneas ${l}`;
-  $("cuentaPredios").textContent = `Predios: ${p} · HHPP: — (con la encuesta)`;
+  const hhpp = vivos(datos.predios).reduce((t, x) => t + (x.encuesta?.efectivos || 0), 0), res = vivos(datos.predios).reduce((t, x) => t + (x.encuesta?.reserva || 0), 0);
+  $("contador").textContent = `Predios ${p} · HHPP ${hhpp}${res ? " + " + res + " res." : ""} · Infra ${i} · Líneas ${l}`;
+  $("cuentaPredios").textContent = `Predios: ${p} · HHPP activos: ${hhpp} · en reserva: ${res}`;
   $("cuentaInfra").textContent = `Elementos censados: ${i}`;
   $("cuentaLineas").textContent = `Líneas censadas: ${l}`;
 }
@@ -525,7 +530,8 @@ function fichaElemento(e) {
 }
 
 function fichaPredio(p) {
-  fichaCon(`Predio Pr${p.numero}`, `<div class="nota"><b>ID-ESURVEY: ${numeroId(p)}</b> · ${p.vertices.length} vértices</div>` + conectadas("pr", p.id), () => eliminarCosa(p, "pr"));
+  fichaCon(`Predio Pr${p.numero}`, `<div class="nota"><b>ID-ESURVEY: ${numeroId(p)}</b> · ${p.vertices.length} vértices</div>` + resumenPredio(p) + conectadas("pr", p.id), () => eliminarCosa(p, "pr"));
+  if ($("fEncuesta")) $("fEncuesta").onclick = () => abrirEncuestaPredio(p);
   enlazarConectadas();
 }
 
@@ -538,7 +544,7 @@ function fichaLinea(l) {
   redibujar([l.id]);
   const [a, b] = [l.puntos[0], l.puntos[l.puntos.length - 1]].map((p) => (p.el ? nombre(elemento(p.el)) : p.pr ? "Pr" + predio(p.pr).numero : "punto libre"));
   fichaCon(`Tramo ${a} – ${b} · ${longitudDe(l)} m`,
-    `<div class="nota">${clases}</div>` + (CON_DATOS.includes(claseLinea(l)) ? resumenTramo(l) : `<select id="fTipo">${opcionesLinea()}</select>`),
+    `<div class="nota">${clases}</div>` + (CON_DATOS.includes(claseLinea(l)) || esAcometida(...extremosDe(l)) ? resumenTramo(l) : `<select id="fTipo">${opcionesLinea()}</select>`),
     () => { cambiar(() => { datos.lineas.find((x) => x.id === l.id).eliminado = true; }); avisar("Línea eliminada. Con ↶ la recuperas."); });
   if ($("fDatos")) $("fDatos").onclick = () => abrirTramo([l.id], 0);
   if (!$("fTipo")) return;
@@ -555,6 +561,7 @@ const CAMARAS = { "Cámara_Sencilla": "60X80X60", "Cámara_Doble": "120X80X60", 
   "Cámara_Auxiliar": "50X50X60", "Caja_de_Paso": "50X50X60", "Caja_de_Distribución": "40X40X60", "Pedestal": "40X40X60",
   "Subestación": "N/A", "Transformador_de_piso": "N/A", "Manhole": "N/A", "Cárcamo": "N/A" };
 const CANAL = ["canalizada", "canalizada_p"];
+const esAcometida = (a, b) => [a, b].some((x) => x?.pr) && [a, b].some((x) => x?.el && ["poste", "camara"].includes(elemento(x.el).tipo));
 // en la canalización manda la respuesta; en las demás, la línea que se trazó
 const claseTramo = (f, l) => { const c = claseLinea(l); return CANAL.includes(c) && f.obra ? (f.obra === "proyectado" ? "canalizada_p" : "canalizada") : c; };
 const CON_DATOS = ["aerea", "canalizada", "canalizada_p", "canastilla", "canastilla_p", "tuberia", "tuberia_p"];
@@ -608,6 +615,7 @@ let inicioTramo = null;   // para volver al punto de partida si se cancela
 // Repara tramos guardados antes, cuyo dibujo y datos quedaron distintos
 function cuadrarTramos() {
   datos.lineas.forEach((l) => {
+    if (l.tipo && esAcometida(...extremosDe(l))) l.tipo = null;
     const r = l.encuesta, clase = claseLinea(l);
     if (!r || !CANAL.includes(clase)) return;
     const obra = clase === "canalizada_p" ? "proyectado" : "existente";
@@ -647,6 +655,172 @@ function resumenTramo(l) {
   return `<div class="resumen">${filas.map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join("")}</div><button id="fDatos">Editar datos del tramo</button>`;
 }
 
+// ---------- Encuesta del predio ----------
+const USOS = ["Predio_Gubernamental", "Predio_Comercial", "Predio_Salud", "Predio_Deportivo", "Predio_Transporte", "Predio_Cultural", "Predio_Educativo"];
+const BLOQUES_ZONA = {
+  externa: ["Predio_Casa", ...USOS.slice(0, 1), "Predio_Iglesia", ...USOS.slice(1)],
+  interna: ["Predio_Urbanización", "Predio_Edificio", ...USOS],
+  ninguna: ["Predio_Lote", "Predio_Parque"],
+};
+const COMPLEMENTOS = ["Agrupación", "Bloque", "Entrada", "Etapa", "Multifamiliar", "Manzana", "Nivel", "Sector", "Supermanzana", "Subetapa", "Torre", "Unidad", "Zona"];
+const SIGLA_COMPL = { "Agrupación": "AG", "Bloque": "BL", "Entrada": "EN", "Etapa": "ETAPA", "Multifamiliar": "MT", "Manzana": "MZ", "Nivel": "NIVEL", "Sector": "SECTOR", "Supermanzana": "SMZ", "Subetapa": "SUBETAPA", "Torre": "TORRE", "Unidad": "UN", "Zona": "ZONA" };
+const TIPOS_INTERIOR = [["IN", "Apartamento (IN)"], ["LC", "Local (LC)"], ["BG", "Bodega (BG)"], ["OF", "Oficina (OF)"], ["Casa", "Casa"]];
+const ORDEN_INTERIOR = ["LC", "BG", "OF", "IN", "Casa"];
+
+const puntoDe = (id) => { const p = predio(id); return p ? { ...p.centro, id } : elemento(id); };
+const placaVacia = () => ({ n: "", propio: "", inter: [], tipoNuevo: "IN", numNuevo: "" });
+function nuevaEncuestaPredio() {
+  // barrio, ciudad y departamento se sugieren con lo último que se escribió
+  const u = vivos(datos.predios).filter((x) => x.encuesta).sort((a, b) => b.encuesta.t - a.encuesta.t)[0]?.encuesta || {};
+  return { zona: "", bloque: "", construccion: "", placas: [placaVacia()], complTipo: "", complValor: "", alterna: "", conjunto: "", pisos: "", parque: "",
+    casas: "", aptos: "", locales: "", contNombre: "", tel1: "", tel2: "", tel3: "", mail1: "", mail2: "", horario: "", sinContacto: "",
+    pais: u.pais || "Colombia", depto: u.depto || "", ciudad: u.ciudad || "", barrio: u.barrio || "", observaciones: "",
+    dirTipo: "", dirNumero: "", dirCuad: "", dirCruce: "", dirPlaca: "" };
+}
+const esPredioHHPP = (f) => f.zona === "externa" || f.zona === "interna";
+const numeroPlaca = (f, i) => String(i ? f.placas[i].n : f.dirPlaca || "").trim().toUpperCase();
+const placaCompleta = (f, i) => (numeroPlaca(f, i) ? [f.dirCruce, numeroPlaca(f, i)].filter(Boolean).join("-") : "");
+const complemento = (f) => (f.complTipo && f.complValor.trim() ? `${SIGLA_COMPL[f.complTipo]} ${f.complValor.trim().toUpperCase()}` : "");
+const unirDir = (f, placa, extra = "") => [armarVia(f), placa ? "# " + placa : "", complemento(f), extra].filter(Boolean).join(" ");
+const dirBloque = (f) => unirDir(f, f.placas.map((_, i) => (i ? numeroPlaca(f, i) : placaCompleta(f, 0))).filter(Boolean).join("/"));
+const porNumero = (a, b) => a.n.localeCompare(b.n, "es", { numeric: true });
+const interioresDe = (pl) => [...pl.inter].sort((a, b) => ORDEN_INTERIOR.indexOf(a.t) - ORDEN_INTERIOR.indexOf(b.t) || porNumero(a, b));
+
+// Una unidad por cada inmueble (la «lista de inmuebles» de la sección 5.2.5)
+function unidades(f) {
+  const lista = [];
+  f.placas.forEach((pl, i) => {
+    if (pl.propio === "Casa" || pl.propio === "Local") lista.push({ i, tipo: pl.propio, interior: "" });
+    interioresDe(pl).forEach((x) => lista.push({ i, tipo: x.t === "IN" ? "Apto" : x.t === "Casa" ? "Casa" : "Local", interior: `${x.t} ${x.n}` }));
+  });
+  return lista;
+}
+function cantidades(f) {
+  if (f.zona === "interna") return { casas: +f.casas || 0, aptos: +f.aptos || 0, locales: +f.locales || 0 };
+  const u = unidades(f);
+  return { casas: u.filter((x) => x.tipo === "Casa").length, aptos: u.filter((x) => x.tipo === "Apto").length, locales: u.filter((x) => x.tipo === "Local").length };
+}
+const totalDe = (c) => c.casas + c.aptos + c.locales;
+function textoInteriores(f) {
+  if (f.zona === "interna") return totalDe(cantidades(f)) > 1 ? "Pendiente" : "";
+  return f.placas.map((pl, i) => {
+    const grupos = ORDEN_INTERIOR.map((t) => {
+      const nums = interioresDe(pl).filter((x) => x.t === t).map((x) => x.n);
+      if (!nums.length) return "";
+      return t === "BG" || t === "Casa" ? nums.map((n) => `${t} ${n}`).join("/") : `${t} ${nums.join("/")}`;
+    }).filter(Boolean).join(", ");
+    return grupos && f.placas.length > 1 ? `${placaCompleta(f, i)} ${grupos}` : grupos;
+  }).filter(Boolean).join(", ");
+}
+function direccionesDe(f) {   // solo las que tienen vía y placa: son las que se pueden comparar
+  if (f.zona === "interna") return f.placas.map((_, i) => (armarVia(f) && numeroPlaca(f, i) ? unirDir(f, placaCompleta(f, i)) : "")).filter(Boolean);
+  return unidades(f).filter((u) => armarVia(f) && numeroPlaca(f, u.i)).map((u) => unirDir(f, placaCompleta(f, u.i), u.interior));
+}
+function textoContacto(f) {
+  if (f.zona !== "interna" || f.sinContacto === "Sí") return "";
+  const tel = [f.tel1, f.tel2, f.tel3].map((x) => x.trim()).filter(Boolean).join(" / ");
+  const mail = [f.mail1, f.mail2].map((x) => x.trim()).filter(Boolean).join(" / ");
+  const hora = f.horario.trim().replace(/:/g, ".");
+  return [`CONTACTO PERMISO ${f.contNombre.trim()}`, tel && `TEL ${tel}`, mail && `CORREO ${mail}`, hora && `HORARIO ${hora}`].filter(Boolean).join(" - ");
+}
+const observacionesDe = (f) => [textoContacto(f), f.observaciones.trim()].filter(Boolean).join(". ");
+
+function validarPredio(f, id) {
+  const mal = {};
+  if (!f.zona) mal.zona = "Falta responder.";
+  else if (!f.bloque) mal.bloque = "Escoge el tipo de predio.";
+  if (f.bloque === "Predio_Parque" && !f.parque.trim()) mal.parque = "Escribe el nombre del parque.";
+  if (!esPredioHHPP(f) || !f.bloque) return mal;
+  if (f.zona === "interna") {
+    if (!f.construccion) mal.construccion = "Falta responder.";
+    if (!totalDe(cantidades(f))) mal.locales = "El total del predio no puede ser 0.";
+    if (f.sinContacto !== "Sí") {
+      if (!f.contNombre.trim()) mal.contNombre = "Escribe el nombre o marca «Sin información de contacto».";
+      if (![f.tel1, f.tel2, f.tel3, f.mail1, f.mail2].some((x) => x.trim())) mal.tel1 = "Escribe al menos un teléfono o un correo.";
+      ["mail1", "mail2"].forEach((k) => { if (f[k].trim() && !/^\S+@\S+\.\S+$/.test(f[k].trim())) mal[k] = "Ese correo no tiene formato válido."; });
+    }
+  }
+  f.placas.forEach((pl, i) => {
+    if (f.placas.length > 1 && !numeroPlaca(f, i)) mal["placa" + i] = "Falta el número de esta placa.";
+    if (f.zona === "externa") {
+      if (!pl.propio) mal["propio" + i] = "Falta responder.";
+      else if (pl.propio === "Solo interiores" && !pl.inter.length) mal["propio" + i] = "Agrega los interiores.";
+    }
+  });
+  const nums = f.placas.map((_, i) => numeroPlaca(f, i)).filter(Boolean);
+  if (new Set(nums).size < nums.length) mal.placas = "Hay dos placas con el mismo número.";
+  // regla de oro 2: no se repite una dirección dentro de la OT
+  const otras = new Map();
+  vivos(datos.predios).filter((x) => x.id !== id).forEach((x) => (x.encuesta?.direcciones || []).forEach((d) => otras.set(d, x)));
+  const rep = direccionesDe(f).find((d) => otras.has(d));
+  if (rep) mal.repetida = `La dirección ${rep} ya está en el predio Pr${otras.get(rep).numero} (ID ${numeroId(otras.get(rep))}).`;
+  if (observacionesDe(f).length > 256) mal.observaciones = "OBSERVACIONES no cabe en AutoCAD (más de 256 caracteres): acórtala.";
+  return mal;
+}
+
+// el texto escrito en «número de interior» que aún no se ha agregado
+function agregarInterior(f, i) {
+  const pl = f.placas[i], n = String(pl.numNuevo || "").trim().toUpperCase();
+  if (!n) return "";
+  if (pl.inter.some((x) => x.t === pl.tipoNuevo && x.n === n)) return `${pl.tipoNuevo} ${n} ya está en esta placa.`;
+  pl.inter.push({ t: pl.tipoNuevo, n });
+  pl.numNuevo = "";
+  return "";
+}
+
+function abrirEncuestaPredio(p, nuevo) {
+  const f = { ...nuevaEncuestaPredio(), ...JSON.parse(JSON.stringify(p.encuesta || {})) };
+  enc = { kind: "predio", id: p.id, f, mal: {}, buscar: "", nuevo: !!nuevo };
+  cerrarFicha();
+  $("encTitulo").textContent = `Encuesta · Predio Pr${p.numero}${nuevo ? " (obligatoria)" : ""}`;
+  $("encCancelar").textContent = nuevo ? "No sembrar" : "Cancelar";
+  $("encuesta").hidden = false;
+  pintarEncuesta();
+  $("encBody").scrollTop = 0;
+  if (!f.dirNumero && !f.dirPlaca) sugerirDireccion({ ...p.centro, id: p.id });
+}
+
+function guardarPredio() {
+  const { id, f, nuevo } = enc;
+  f.placas.forEach((_, i) => agregarInterior(f, i));
+  enc.mal = validarPredio(f, id);
+  if (Object.keys(enc.mal).length) {
+    pintarEncuesta();
+    const primero = $("encBody").querySelector(".mal, .errores");
+    if (primero) primero.scrollIntoView({ block: "center" });
+    return;
+  }
+  const c = cantidades(f), total = esPredioHHPP(f) ? totalDe(c) : 0, reserva = f.zona === "interna";
+  const respuestas = { ...f, t: Date.now() };
+  if (f.zona === "externa") Object.assign(respuestas, c, { construccion: "No" });
+  Object.assign(respuestas, {
+    direccion: esPredioHHPP(f) ? dirBloque(f) : "", direcciones: esPredioHHPP(f) ? direccionesDe(f) : [],
+    interiores: esPredioHHPP(f) ? textoInteriores(f) : "", efectivos: reserva ? 0 : total, reserva: reserva ? total : 0,
+    redInterna: esPredioHHPP(f) ? (reserva ? "Sí" : "No") : "", permisos: esPredioHHPP(f) ? (reserva ? "Sí" : "No") : "",
+    obsFinal: observacionesDe(f),
+    lineas: !reserva && total > 1 ? unidades(f).map((u) => unirDir(f, placaCompleta(f, u.i), u.interior) || u.interior || u.tipo) : [],
+  });
+  $("encuesta").hidden = true;
+  enc = null;
+  if (nuevo) { predio(id).encuesta = respuestas; guardar(); redibujar(); }
+  else cambiar(() => { predio(id).encuesta = respuestas; });
+  avisar(nuevo ? "Predio y encuesta guardados. Dibuja el siguiente." : "Encuesta guardada.");
+}
+
+function resumenPredio(p) {
+  const r = p.encuesta;
+  if (!r) return '<div class="nota">Encuesta: sin llenar.</div><button id="fEncuesta">Llenar encuesta</button>';
+  const filas = [["Bloque", r.bloque]];
+  if (esPredioHHPP(r)) filas.push(["Dirección", r.direccion || "—"], ["Interiores", r.interiores || "—"],
+    ["Casas / aptos / locales", `${r.casas || 0} / ${r.aptos || 0} / ${r.locales || 0}`], ["HHPP efectivos / reserva", `${r.efectivos} / ${r.reserva}`]);
+  if (r.parque) filas.push(["Parque", r.parque]);
+  if (r.conjunto) filas.push(["Nombre", r.conjunto]);
+  if (r.alterna) filas.push(["Dirección alterna", r.alterna]);
+  filas.push(["Barrio", r.barrio || "—"], ["Observaciones", r.obsFinal || "—"]);
+  const lista = r.lineas?.length ? '<div class="nota"><b>Lista de inmuebles</b><br>' + r.lineas.map((d, i) => `${numeroId(p)}-${i + 1}: ${escHtml(d)}`).join("<br>") + "</div>" : "";
+  return `<div class="resumen">${filas.map(([a, b]) => `<div><span>${a}</span><b>${escHtml(b)}</b></div>`).join("")}</div>${lista}<button id="fEncuesta">Editar encuesta</button>`;
+}
+
 // ---------- Encuesta del poste ----------
 const PROPIETARIOS = [
   ["AFINIA", "Grupo EPM, Caribe"], ["EBSA", "Boyacá"], ["AIR-E", "Caribe, intervenida"], ["EDEQ", "Grupo EPM, Quindío"], ["CEDENAR", "Nariño"],
@@ -679,7 +853,7 @@ const armarDireccion = (f) => {
 // La dirección ya confirmada del elemento más cercano (misma calle, por lo general)
 function direccionVecina(e) {
   let mejor = null;
-  vivos(datos.elementos).forEach((o) => {
+  [...vivos(datos.elementos), ...vivos(datos.predios).map((p) => ({ id: p.id, esid: p.esid, encuesta: p.encuesta, ...p.centro }))].forEach((o) => {
     if (o.id === e.id || !o.encuesta?.dirTipo || !o.encuesta?.dirNumero) return;
     const d = metros(e, o);
     if (d <= VECINA_M && (!mejor || d < mejor.d)) mejor = { o, d };
@@ -844,7 +1018,7 @@ async function sugerirDireccion(e) {
   }
   enc.dirEstado = "fallo";
   enc.dirMotivo = motivo;
-  const v = direccionVecina(elemento(enc.id));
+  const v = direccionVecina(puntoDe(enc.id));
   if (v && !f.dirNumero) {
     Object.assign(f, { dirTipo: v.o.encuesta.dirTipo, dirNumero: v.o.encuesta.dirNumero, dirCuad: v.o.encuesta.dirCuad || "" });
     enc.sugerida = { id: numeroId(v.o), d: v.d };
@@ -1019,6 +1193,70 @@ function pintarEncuesta() {
     c += '<div id="bloqueDir"></div>';
     return c + htmlObs();
   };
+  const htmlPredio = () => {
+    const val = (k) => String(f[k] ?? "").replace(/"/g, "&quot;");
+    let c = mal.repetida ? `<div class="errores">${mal.repetida}</div>` : "";
+    c += `<div class="sec-t">Predio</div>`;
+    c += opc("zona", [["externa", "Red externa"], ["interna", "Red interna"], ["ninguna", "Lote o parque"]], "", { titulo: "¿De dónde se atiende el predio?" });
+    if (!f.zona) return c;
+    c += `<div class="campo${err("bloque")}"><label>Tipo de predio</label><select id="selBloque"><option value="">Escoge…</option>` +
+      BLOQUES_ZONA[f.zona].map((b) => `<option value="${b}"${f.bloque === b ? " selected" : ""}>${enPantalla(b.replace("Predio_", ""))}</option>`).join("") + `</select>${msg("bloque")}</div>`;
+    if (!f.bloque) return c;
+    const sug = (k, titulo) => campo(k, titulo, "sugerido");
+    if (!esPredioHHPP(f)) {
+      if (f.bloque === "Predio_Parque") c += campo("parque", "NOMBRE_DEL_PARQUE", "");
+      return c + `<div class="sec-t">Ubicación</div>` + sug("barrio", "BARRIO") + sug("ciudad", "CIUDAD") + sug("depto", "DEPARTAMENTO") + sug("pais", "PAÍS");
+    }
+    if (f.zona === "interna") c += opc("construccion", si, "", { titulo: "¿Inmueble en construcción?" });
+
+    c += '<div id="bloqueDir"></div>';
+    if (mal.placas) c += `<div class="errores">${mal.placas}</div>`;
+    f.placas.forEach((pl, i) => {
+      if (i) c += `<div class="campo${err("placa" + i)}"><label>Otra placa del mismo predio</label><div style="display:flex;gap:6px;align-items:center"><b>${f.dirCruce || ""} -</b>` +
+        `<input type="text" inputmode="numeric" data-pn="${i}" value="${String(pl.n).replace(/"/g, "&quot;")}" placeholder="Placa"><button class="sec" data-quitaplaca="${i}">✕</button></div>${msg("placa" + i)}</div>`;
+      else c += msg("placa0");
+      if (f.zona !== "externa") return;
+      const op = [["Casa"], ["Local"]].concat(pl.inter.length ? [["Solo interiores", "No, solo interiores"]] : [["Solo interiores", "Solo interiores"]]);
+      c += `<div class="campo${err("propio" + i)}"><label>Inmueble propio de la placa ${placaCompleta(f, i) || ""}</label><div class="opc">` +
+        op.map(([v, t]) => `<button data-propio="${i}" data-v="${v}" class="${pl.propio === v ? "on" : ""}">${t || v}</button>`).join("") + `</div>${msg("propio" + i)}</div>`;
+      c += `<div class="campo"><label>Interiores <span class="tag">uno por uno</span></label><div style="display:flex;gap:6px">` +
+        `<select data-ti="${i}" style="width:45%">${TIPOS_INTERIOR.map(([v, t]) => `<option value="${v}"${pl.tipoNuevo === v ? " selected" : ""}>${t}</option>`).join("")}</select>` +
+        `<input type="text" inputmode="numeric" data-ni="${i}" value="${String(pl.numNuevo).replace(/"/g, "&quot;")}" placeholder="Número" style="width:30%">` +
+        `<button class="sec" data-mas="${i}">Agregar</button></div>` +
+        (pl.inter.length ? '<div class="opc" style="margin-top:6px">' + interioresDe(pl).map((x) => `<button data-quita="${i}" data-v="${x.t}|${x.n}">${x.t} ${x.n} ✕</button>`).join("") + "</div>" : "") +
+        `<div class="nota" id="notaInt${i}"></div></div>`;
+    });
+    c += `<button class="sec" id="btnOtraPlaca" style="width:100%;margin-bottom:10px">+ Otra placa</button>`;
+    c += `<div class="campo"><label>Torre, bloque, etapa… <span class="tag">opcional</span></label><div style="display:flex;gap:6px"><select id="selCompl" style="width:55%"><option value="">—</option>` +
+      COMPLEMENTOS.map((x) => `<option${f.complTipo === x ? " selected" : ""}>${x}</option>`).join("") + `</select><input type="text" data-t="complValor" value="${val("complValor")}" placeholder="Número o letra" style="width:45%"></div></div>`;
+    c += campo("alterna", "DIRECCIÓN_ALTERNA", "solo si tiene dirección vieja");
+
+    c += `<div class="sec-t">Cantidades</div>`;
+    if (f.zona === "externa") {
+      const n = cantidades(f);
+      c += `<div class="bloque">Casas <b>${n.casas}</b> · Aptos <b>${n.aptos}</b> · Locales <b>${n.locales}</b> (las calcula la app)</div>`;
+    } else {
+      c += campo("casas", "NUM_CASAS", "vacío = 0", "number") + campo("aptos", "NUM_APTOS", "vacío = 0", "number") + campo("locales", "NUM_LOCALES", f.construccion === "Sí" ? "1 si no hay información" : "vacío = 0", "number");
+      c += `<div class="nota">Red interna: los HHPP quedan en reserva y sin lista de interiores.</div>`;
+    }
+    if (f.bloque !== "Predio_Urbanización") c += campo("pisos", "NUM_PISOS", "número", "number");
+
+    c += `<div class="sec-t">Datos del sitio</div>`;
+    c += campo("conjunto", "NOMBRE_CONJUNTO", f.bloque === "Predio_Iglesia" ? "nombre de la iglesia" : f.bloque === "Predio_Gubernamental" ? "lo que funciona allí" : "opcional");
+    c += sug("barrio", "BARRIO") + sug("ciudad", "CIUDAD") + sug("depto", "DEPARTAMENTO") + sug("pais", "PAÍS");
+
+    if (f.zona === "interna") {
+      c += `<div class="sec-t">Contacto para el permiso</div>`;
+      c += opc("sinContacto", [["Sí", "Sin información de contacto"]], "", { titulo: "Si no conseguiste contacto" });
+      if (f.sinContacto !== "Sí") {
+        c += campo("contNombre", "Nombre", "");
+        c += campo("tel1", "Teléfono", "", "tel") + campo("tel2", "Teléfono 2", "opcional", "tel") + campo("tel3", "Teléfono 3", "opcional", "tel");
+        c += campo("mail1", "Correo", "", "email") + campo("mail2", "Correo 2", "opcional", "email");
+        c += campo("horario", "Horario de atención", "opcional");
+      }
+    }
+    return c + htmlObs() + msg("observaciones");
+  };
   const htmlTramo = () => {
     const l = lineaDe(enc.id), clase = claseTramo(f, l), p = clase.endsWith("_p");
     let c = "";
@@ -1042,6 +1280,7 @@ function pintarEncuesta() {
   };
   if (enc.kind === "camara") h += htmlCamara();
   else if (enc.kind === "linea") h += htmlTramo();
+  else if (enc.kind === "predio") h += htmlPredio();
   else {
   h += `<div class="sec-t">Qué poste es</div>`;
   h += opc("obra", [["existente", "Existente"], ["proyectado", "Proyectado"]], "(supuesto: define el bloque)", { titulo: "¿Existente o proyectado?" });
@@ -1096,6 +1335,10 @@ function pintarEncuesta() {
     f[b.dataset.k] = f[b.dataset.k] === b.dataset.v ? "" : b.dataset.v;
     if (enc.kind === "poste" && ["obra", "trf"].includes(b.dataset.k)) precargar(f);
     if (enc.kind === "camara" && ["obra", "cruceVia"].includes(b.dataset.k)) precargarCamara(f);
+    if (enc.kind === "predio") {
+      if (b.dataset.k === "zona") { if (!BLOQUES_ZONA[f.zona]?.includes(f.bloque)) f.bloque = ""; }
+      if (b.dataset.k === "construccion" && f.construccion === "Sí" && !f.casas && !f.aptos && !f.locales) f.locales = "1";
+    }
     if (enc.kind === "linea" && b.dataset.k === "obra") Object.assign(f, f.obra === "proyectado" ? { estado: "", ocupacion: "0" } : { ocupacion: f.ocupacion === "0" ? "" : f.ocupacion });
     delete mal[b.dataset.k];
     pintarEncuesta();
@@ -1113,6 +1356,29 @@ function pintarEncuesta() {
     delete mal.tipoRed;
     pintarEncuesta();
   }));
+  if (enc.kind === "predio") {
+    const elegir = $("selBloque");
+    if (elegir) elegir.onchange = () => { f.bloque = elegir.value; if (f.bloque === "Predio_Iglesia" && !f.pisos) f.pisos = "1"; delete mal.bloque; pintarEncuesta(); };
+    const compl = $("selCompl");
+    if (compl) compl.onchange = () => { f.complTipo = compl.value; };
+    cuerpo.querySelectorAll("[data-propio]").forEach((b) => (b.onclick = () => { f.placas[b.dataset.propio].propio = b.dataset.v; delete mal["propio" + b.dataset.propio]; pintarEncuesta(); }));
+    cuerpo.querySelectorAll("[data-pn]").forEach((x) => (x.oninput = () => { f.placas[x.dataset.pn].n = x.value; }));
+    cuerpo.querySelectorAll("[data-ti]").forEach((x) => (x.onchange = () => { f.placas[x.dataset.ti].tipoNuevo = x.value; }));
+    cuerpo.querySelectorAll("[data-ni]").forEach((x) => (x.oninput = () => { f.placas[x.dataset.ni].numNuevo = x.value; }));
+    cuerpo.querySelectorAll("[data-mas]").forEach((b) => (b.onclick = () => {
+      const i = b.dataset.mas, error = agregarInterior(f, i);
+      if (error) return ($("notaInt" + i).textContent = error);
+      pintarEncuesta();
+      cuerpo.querySelector(`[data-ni="${i}"]`).focus();
+    }));
+    cuerpo.querySelectorAll("[data-quita]").forEach((b) => (b.onclick = () => {
+      const [t, n] = b.dataset.v.split("|"), pl = f.placas[b.dataset.quita];
+      pl.inter = pl.inter.filter((x) => !(x.t === t && x.n === n));
+      pintarEncuesta();
+    }));
+    cuerpo.querySelectorAll("[data-quitaplaca]").forEach((b) => (b.onclick = () => { f.placas.splice(+b.dataset.quitaplaca, 1); pintarEncuesta(); }));
+    if ($("btnOtraPlaca")) $("btnOtraPlaca").onclick = () => { f.placas.push(placaVacia()); pintarEncuesta(); };
+  }
   const selCam = $("selCamara");
   if (selCam) selCam.onchange = () => { f.cam = selCam.value; delete mal.cam; delete mal.dimensiones; precargarCamara(f); pintarEncuesta(); };
   const sel = $("selEstructura");
@@ -1159,6 +1425,7 @@ function dictar() {
 function guardarEncuesta() {
   if (escucha) escucha.stop();
   const kind = enc.kind;
+  if (kind === "predio") return guardarPredio();
   enc.mal = kind === "linea" ? validarTramo(enc.f, claseTramo(enc.f, lineaDe(enc.id))) : kind === "camara" ? validarCamara(enc.f) : validarPoste(enc.f);
   if (Object.keys(enc.mal).length) {
     pintarEncuesta();
@@ -1236,7 +1503,7 @@ $("encCancelar").onclick = () => {
     guardar();
     redibujar();
     if (kind === "linea" && modo === "linea") { trazo = [inicioTramo]; pintarTrazo(); pintarBarra(); }
-    avisar(kind === "linea" ? "Tramo no guardado." : kind === "camara" ? "Cámara no sembrada." : "Poste no sembrado.");
+    avisar(kind === "predio" ? "Predio no sembrado." : kind === "linea" ? "Tramo no guardado." : kind === "camara" ? "Cámara no sembrada." : "Poste no sembrado.");
   }
 };
 $("encGuardar").onclick = guardarEncuesta;
@@ -1248,7 +1515,7 @@ function revisar() {
   const lineas = vivos(datos.lineas), elementos = vivos(datos.elementos).filter((e) => e.tipo !== "cruce"), predios = vivos(datos.predios);
   const toca = (clave, id) => lineas.some((l) => l.puntos.some((p) => p[clave] === id));
   const sueltos = elementos.filter((e) => !toca("el", e.id));
-  const sinAcometida = predios.filter((p) => !toca("pr", p.id));
+  const sinAcometida = predios.filter((p) => !toca("pr", p.id) && !p.encuesta?.reserva && p.encuesta?.zona !== "ninguna");
 
   // a cada suelto se le indica el elemento más cercano, para ayudar a conectarlo
   const conCercano = (e) => {
@@ -1261,6 +1528,7 @@ function revisar() {
   const html = lista("Sin conectar (no dejaría entregar)", sueltos.map(conCercano)) +
     lista("Predios sin acometida (solo vale en reserva, lote o parque)", sinAcometida.map((p) => "Pr" + p.numero)) +
     lista("Postes y cámaras con la encuesta sin llenar", elementos.filter((e) => (e.tipo === "poste" || e.tipo === "camara") && !e.encuesta).map(nombre)) +
+    lista("Predios con la encuesta sin llenar", predios.filter((p) => !p.encuesta).map((p) => "Pr" + p.numero)) +
     lista("Tramos sin datos o incompletos", lineas.filter(tramoIncompleto).map((l) => extremosDe(l).map(nombrePunto).join(" – ")));
   redibujar([...sueltos, ...sinAcometida].map((x) => x.id));
   abrirFicha((html || "<b>No hay nada pendiente por revisar.</b>") + '<div class="botones"><button class="sec" id="fCerrar">Cerrar</button></div>');
@@ -1639,6 +1907,7 @@ function guardarTrazo() {
   const inicio = trazo[0], fin = trazo[trazo.length - 1];
   // entre un poste y una cámara la conexión siempre es canalizada
   if (posteACamara(inicio, fin) && !["canalizada", "canalizada_p"].includes(tipo)) tipo = null;
+  if (esAcometida(inicio, fin)) tipo = null;   // poste-predio = aérea, cámara-predio = canalizada
   if (tramos(trazo, tipo).some((t) => t.clase === "sin")) return avisar("La app no sabe qué línea es. Escógela en «Tipo de línea».", true);
   const nuevas = separarLinea(trazo.slice(), tipo, Date.now());
   cambiar(() => datos.lineas.push(...nuevas));
@@ -1668,7 +1937,7 @@ function elegirFrente(toque) {
   const nuevo = { id: "Pr" + numero + "-" + Date.now(), numero, vertices, frente: lado.i, centro: { lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2 }, t: Date.now() };
   cambiar(() => { nuevo.esid = nuevoId(); datos.predios.push(nuevo); });
   reiniciarTrazo();
-  avisar(`Predio Pr${numero} sembrado.`);
+  abrirEncuestaPredio(predio(nuevo.id), true);
 }
 
 // ---------- Buscador: por ID o por coordenada ----------
