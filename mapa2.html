@@ -174,11 +174,53 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 26</div>
+    <div class="nota">Prototipo 27</div>
   </div>
 </div>
 
 <script>
+/* ==========================================================================
+   GUÍA PARA LEER ESTE ARCHIVO (Prototipo del mapa de censo)
+   ==========================================================================
+   Qué es: la pantalla de campo del técnico. Un mapa de Google donde se siembran
+   postes, torres, cámaras y cruces, se trazan líneas (rutas, acometidas), se
+   dibujan predios y se llenan las encuestas. Todo queda guardado en el celular.
+   Hay una guía más larga en docs/GUIA_DEL_CODIGO_mapa2.md.
+
+   Palabras que verás (explicadas sin tecnicismos):
+   - const / let: guardan un dato con un nombre ("const MALA_GPS_M = 10").
+   - function: un grupo de instrucciones con nombre; se «llama» escribiendo su nombre.
+   - objeto { a: 1 }: una ficha con campos. Lista [ ]: varios datos en fila.
+   - => : forma corta de escribir una función pequeña.
+   - $("x"): toma del HTML el elemento con id="x" (un botón, un cuadro de texto).
+   - localStorage: la memoria del navegador en el celular; ahí se guarda "datos".
+
+   Los datos (todo vive en la variable «datos»):
+     datos.elementos  postes, torres, cámaras y cruces (cada uno con lat y lng)
+     datos.lineas     tramos entre dos elementos o predios
+     datos.predios    contornos de predios (vértices, frente y encuesta)
+   Cada cosa guarda su encuesta en «.encuesta». Borrar no quita nada: marca
+   «eliminado» (por eso existe la función vivos(), que deja solo lo no eliminado).
+
+   Mapa del archivo, de arriba hacia abajo:
+     1. Constantes y símbolos ........ medidas, colores y tipos de línea
+     2. Estilos del mapa ............. los fondos azul, gris, claro e híbrida
+     3. Datos ........................ carga y guarda; deshacer y rehacer
+     4. Reglas de las líneas ......... qué tipo de línea va entre qué elementos
+     5. Dibujo ....................... pinta todo en el mapa
+     6. Fichas ....................... la ventana que sale al tocar algo
+     7. Encuestas de cámara y tramos . preguntas, validación y etiqueta
+     8. Encuesta del predio .......... placas, interiores, cantidades, reglas de oro
+     9. Encuesta del poste y dirección  la dirección sale de las calles de OpenStreetMap
+    10. Pantalla de la encuesta ...... pintarEncuesta() arma todos los formularios
+    11. Revisión antes de entregar ... lista lo que falta
+    12. Dividir líneas ............... un poste sobre una línea la parte en dos
+    13. Sembrar, mover, GPS, imán .... herramientas del mapa
+    14. Trazar líneas y contornos .... el modo de dibujo
+    15. Buscador, mapa, menú, botones  y el arranque de Google Maps
+   Regla de oro al editar: las preguntas de cada encuesta siguen el ORDEN de los
+   tags del bloque en el DXF de AutoCAD (ver el modelo de datos, sección 5.3).
+   ========================================================================== */
 const MALA_GPS_M = 10;     // desde aquí avisa
 const IMAN_PX = 30;        // radio del imán, en puntos de pantalla
 const PULSO_MS = 800;      // tiempo con el dedo oprimido para mover un elemento
@@ -220,6 +262,7 @@ function muestra(clase) {
 }
 
 // ---------- Estilos del mapa ----------
+// Los cuatro fondos que se pueden escoger en el menú. Solo cambian colores del mapa de Google; no tocan los datos.
 function estilo(fondo, predio, via, borde, texto, halo, agua, verde, construccion) {
   const s = (featureType, elementType, color) => ({ featureType, elementType, stylers: [{ color }] });
   return [
@@ -243,6 +286,8 @@ const VISTAS = {
 };
 
 // ---------- Datos ----------
+// Carga lo guardado en el celular, asigna el ID-ESURVEY a lo que no lo tenga y define las ayudas básicas:
+// guardar(), vivos(), cambiar() (todo cambio pasa por ahí para poder deshacerlo), metros() y avisar().
 let mapa = null;
 let datos = JSON.parse(localStorage.getItem("mapa2Datos") || "{}");
 datos.elementos = datos.elementos || [];
@@ -313,6 +358,8 @@ const centro = () => { const c = mapa.getCenter(); return { lat: c.lat(), lng: c
 const metrosPorPunto = (lat) => 156543.03392 * Math.cos(lat * Math.PI / 180) / Math.pow(2, mapa.getZoom());
 
 // ---------- Reglas de las líneas ----------
+// Decide el tipo de línea según lo que une (poste-poste = aérea, con cámara = canalizada, con predio = acometida)
+// y parte una línea larga en tramos: cada tramo va de un elemento o predio al siguiente.
 const claseDe = (p) => p.pr ? "predio" : p.el ? elemento(p.el)?.tipo : null;
 
 function reglaAuto(a, b) {
@@ -352,6 +399,8 @@ datos.lineas = datos.lineas.flatMap((l) => {
 guardar();
 
 // ---------- Dibujo ----------
+// Todo lo que se ve en el mapa: líneas con su color, íconos de elementos, contornos de predios y letreros.
+// redibujar() borra y vuelve a pintar todo desde «datos»; se llama después de cada cambio.
 function poner(objeto) { pintados.push(objeto); return objeto; }
 
 function trazarTramos(puntos, tipo, previa, alTocar) {
@@ -460,6 +509,7 @@ function contar() {
 }
 
 // ---------- Fichas: ver y eliminar ----------
+// La ventana que sale al tocar un elemento, predio o línea: muestra lo censado y permite eliminar.
 const cerrarFicha = () => {
   if ($("ficha").hidden) return;
   $("ficha").hidden = true;
@@ -557,6 +607,8 @@ function fichaLinea(l) {
 }
 
 // ---------- Encuestas de cámara (Underground) y de tramos ----------
+// Preguntas de cámara y de cada tramo de línea: precargas, validación (validar...), cálculo de la ETIQUETA
+// de canalizaciones y cuadrarTramos(), que corrige tramos cuyo dibujo no coincide con su encuesta.
 const CAMARAS = { "Cámara_Sencilla": "60X80X60", "Cámara_Doble": "120X80X60", "Cámara_Triple": "180X80X60", "Cámara_Redonda": "150X150",
   "Cámara_Auxiliar": "50X50X60", "Caja_de_Paso": "50X50X60", "Caja_de_Distribución": "40X40X60", "Pedestal": "40X40X60",
   "Subestación": "N/A", "Transformador_de_piso": "N/A", "Manhole": "N/A", "Cárcamo": "N/A" };
@@ -656,6 +708,8 @@ function resumenTramo(l) {
 }
 
 // ---------- Encuesta del predio ----------
+// Todo lo de predios: bloque según la zona, placas, interiores, cantidades (casas, aptos, locales),
+// dirección, contacto del permiso en reserva y las reglas de oro 1 y 2 (validarPredio).
 const USOS = ["Predio_Gubernamental", "Predio_Comercial", "Predio_Salud", "Predio_Deportivo", "Predio_Transporte", "Predio_Cultural", "Predio_Educativo"];
 const BLOQUES_ZONA = {
   externa: ["Predio_Casa", ...USOS.slice(0, 1), "Predio_Iglesia", ...USOS.slice(1)],
@@ -747,6 +801,10 @@ function validarPredio(f, id) {
       else if (pl.propio === "Solo interiores" && !pl.inter.length) mal["propio" + i] = "Agrega los interiores.";
     }
   });
+  // Regla de oro 1 (modelo 5.2.5): misma cantidad de direcciones y de HHPP.
+  // Toda dirección lleva vía, cruce y placa; sin ellas el predio no cuadra y no se guarda.
+  if (!armarVia(f) || !String(f.dirCruce || "").trim() || !numeroPlaca(f, 0)) mal.direccion = "Completa la dirección: vía, cruce y placa. Sin ella no se pueden cuadrar las direcciones con los HHPP.";
+  else if (f.zona === "externa" && direccionesDe(f).length !== totalDe(cantidades(f))) mal.direccion = `Hay ${direccionesDe(f).length} direcciones y ${totalDe(cantidades(f))} HHPP: deben ser iguales.`;
   const nums = f.placas.map((_, i) => numeroPlaca(f, i)).filter(Boolean);
   if (new Set(nums).size < nums.length) mal.placas = "Hay dos placas con el mismo número.";
   // regla de oro 2: no se repite una dirección dentro de la OT
@@ -823,6 +881,8 @@ function resumenPredio(p) {
 }
 
 // ---------- Encuesta del poste ----------
+// Desde aquí hasta pintarEncuesta(): encuesta del poste, la dirección calculada con las calles de OpenStreetMap
+// (se baja una vez, con señal) y el formulario compartido por poste, cámara, tramo y predio.
 const PROPIETARIOS = [
   ["AFINIA", "Grupo EPM, Caribe"], ["EBSA", "Boyacá"], ["AIR-E", "Caribe, intervenida"], ["EDEQ", "Grupo EPM, Quindío"], ["CEDENAR", "Nariño"],
   ["EEP", "Empresa de Energía de Pereira"], ["CELSIA", "Valle, Tolima, Caribe"], ["ELECTROHUILA", "Huila"], ["CENS", "Grupo EPM, Norte de Santander"],
@@ -863,6 +923,8 @@ function direccionVecina(e) {
 }
 
 // ---------- Dirección calculada con las calles de OpenStreetMap ----------
+// Pasos: callesCerca() baja las calles -> enMetros() las pasa a metros -> calcularVia() escoge la vía más cercana
+// y el cruce anterior -> sugerirDireccion() llena la línea «Calle # Cruce - Placa». El técnico siempre puede corregirla.
 // Mismo método de scripts/prueba_direcciones.py: vía más cercana, cruce anterior en la numeración y metros hasta él.
 const PATRON_VIA = /^(?:Avenida )?(Calle|Carrera|Diagonal|Transversal|Circular) (\d+)([A-Z]{0,3})( Sur)?$/;
 const SIGLAS_VIA = { Calle: "CL", Carrera: "CR", Diagonal: "DG", Transversal: "TR", Circular: "CIR" };
@@ -1056,7 +1118,10 @@ function pintarDireccion() {
     caja("dirPlaca", f.dirPlaca, "24%", 'inputmode="numeric" placeholder="Placa"') + "</div>" +
     (enc.dirEstado === "fallo" && !(f.dirNumero && f.dirCruce) ? '<div class="nota">No hubo sugerencia: escríbela.</div>' : "");
   cont.querySelectorAll("[data-d]").forEach((x) => {
-    x.oninput = () => (x.dataset.d === "via" ? leerVia(f, x.value) : (f[x.dataset.d] = x.value.toUpperCase()));
+    x.oninput = () => {
+      x.dataset.d === "via" ? leerVia(f, x.value) : (f[x.dataset.d] = x.value.toUpperCase());
+      if (enc.mal.direccion) { delete enc.mal.direccion; if ($("msgDir")) $("msgDir").innerHTML = ""; }   // el aviso se quita al corregir
+    };
   });
   if (activo) cont.querySelector(`[data-d="${activo}"]`).focus();
 }
@@ -1212,7 +1277,7 @@ function pintarEncuesta() {
       return c + coord;
     }
 
-    c += '<div id="bloqueDir"></div>';
+    c += '<div id="bloqueDir"></div>' + `<div id="msgDir" class="${mal.direccion ? "mal" : ""}">${msg("direccion")}</div>`;
     if (mal.placas) c += `<div class="errores">${mal.placas}</div>`;
     c += msg("placa0");
     f.placas.forEach((pl, i) => {
@@ -1511,6 +1576,7 @@ $("encCancelar").onclick = () => {
 $("encGuardar").onclick = guardarEncuesta;
 
 // ---------- Revisión antes de entregar ----------
+// Lista lo que impediría entregar: elementos sin conectar, predios sin acometida y encuestas sin llenar.
 function revisar() {
   cerrarMenu();
   if (modo) salirModo();
@@ -1538,6 +1604,8 @@ function revisar() {
 }
 
 // ---------- Dividir líneas al insertar un elemento encima ----------
+// Si se siembra un poste (o cámara) sobre una línea, la línea se parte en dos y cada mitad conserva su encuesta.
+// Un cruce americano parte las dos líneas aéreas que se cruzan.
 const CLASES_DE = { poste: ["aerea"], torre: ["aerea"], cruce: ["aerea"], camara: ["canalizada", "canalizada_p"] };
 
 // Lado de una línea más cercano a un punto: {l, i, d}
@@ -1610,6 +1678,7 @@ function planDividir(e) {
 }
 
 // ---------- Sembrar: la herramienta queda activa, un toque por elemento ----------
+// Pone un elemento en el centro del mapa (la mira). Poste y cámara abren su encuesta al sembrarse.
 function sembrar(tipo) {
   const c = centro();
   const iguales = vivos(datos.elementos).filter((e) => e.tipo === tipo);
@@ -1627,6 +1696,7 @@ function sembrar(tipo) {
 }
 
 // ---------- Mover: dedo oprimido sobre un poste, torre o cámara ----------
+// Mantener el dedo sobre un elemento lo «levanta» para moverlo; las líneas conectadas lo siguen.
 function soltarPulso() { clearTimeout(relojPulso); }
 function empezarPulso(id) {
   soltarPulso();
@@ -1697,6 +1767,7 @@ function eliminarTramoMoviendo(id) {
 }
 
 // ---------- GPS en vivo ----------
+// Lee la posición del celular, la muestra con su precisión y avisa si es mala (más de MALA_GPS_M metros).
 function pintarDato() {
   if (!mapa || !mapa.getCenter()) return;
   const gps = yo ? `GPS ±${Math.round(yo.precision)} m` : "Buscando GPS…";
@@ -1738,6 +1809,7 @@ function iniciarGps() {
 }
 
 // ---------- Imán (como la referencia a objetos F3 de AutoCAD) ----------
+// Al acercar la mira a un elemento o vértice de predio, la mira se pega a él (como F3 en AutoCAD).
 function puntosIman() {
   const lista = [];
   if (modo === "linea") vivos(datos.elementos).forEach((e) => lista.push({ lat: e.lat, lng: e.lng, el: e.id, clave: e.id, peso: 1 }));
@@ -1776,6 +1848,8 @@ function extremo() {
 }
 
 // ---------- Trazar líneas y contornos ----------
+// El modo de dibujo: agregarVertice() suma un punto; al llegar a un elemento guarda el tramo y abre su encuesta;
+// en predios, guardarTrazo() cierra el contorno y elegirFrente() marca el lado que da a la calle.
 const limpiarTrazo = () => { dibujoTrazo.forEach((o) => o.setMap(null)); dibujoTrazo = []; };
 
 function pintarTrazo() {
@@ -1943,6 +2017,7 @@ function elegirFrente(toque) {
 }
 
 // ---------- Buscador: por ID o por coordenada ----------
+// Escribir un ID-ESURVEY o unas coordenadas lleva el mapa a ese punto.
 let marcaBusca = null, relojBusca = null;
 
 function irA(p, id) {
@@ -1986,6 +2061,7 @@ function buscar() {
 }
 
 // ---------- Mapa y menú ----------
+// iniciarMapa() crea el mapa de Google y engancha los eventos (mover, zoom, tocar). Después, la conexión de cada botón.
 function ponerVista(cual) {
   if (!VISTAS[cual]) cual = "azul";
   mapa.setMapTypeId(VISTAS[cual].tipo);
@@ -2055,6 +2131,7 @@ function iniciarMapa() {
 }
 
 // ---------- Botones ----------
+// Cada botón del menú y de la barra llama a su función. Al final se carga Google Maps con la clave guardada.
 ["pointerup", "pointercancel", "touchend", "touchcancel"].forEach((ev) => window.addEventListener(ev, soltarPulso, true));
 $("mapa").addEventListener("contextmenu", (ev) => ev.preventDefault());   // sin el menú del navegador al dejar el dedo
 document.head.insertAdjacentHTML("beforeend", '<style id="rotulos"></style>');
