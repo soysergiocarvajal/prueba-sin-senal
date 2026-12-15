@@ -174,7 +174,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 25</div>
+    <div class="nota">Prototipo 26</div>
   </div>
 </div>
 
@@ -763,6 +763,7 @@ function agregarInterior(f, i) {
   const pl = f.placas[i], n = String(pl.numNuevo || "").trim().toUpperCase();
   if (!n) return "";
   if (pl.inter.some((x) => x.t === pl.tipoNuevo && x.n === n)) return `${pl.tipoNuevo} ${n} ya está en esta placa.`;
+  if (!pl.inter.length) pl.propio = "";
   pl.inter.push({ t: pl.tipoNuevo, n });
   pl.numNuevo = "";
   return "";
@@ -1049,7 +1050,7 @@ function pintarDireccion() {
   const esc = (t) => (t || "").replace(/"/g, "&quot;");
   const buscando = enc.dirEstado === "calculando";
   const caja = (k, valor, ancho, extra) => `<input type="text" data-d="${k}" value="${esc(valor)}" ${extra} style="width:${ancho};min-width:0;font-size:18px;padding:10px 6px">`;
-  cont.innerHTML = `<div class="sec-t">Dirección</div><div style="display:flex;align-items:center;gap:6px;font-size:20px">` +
+  cont.innerHTML = `<div class="sec-t">DIRECCIÓN</div><div style="display:flex;align-items:center;gap:6px;font-size:20px">` +
     caja("via", viaLarga(f), "46%", `placeholder="${buscando ? "Buscando…" : "Calle / Carrera"}"`) + "<b>#</b>" +
     caja("dirCruce", f.dirCruce, "22%", `placeholder="${buscando ? "…" : "Cruce"}"`) + "<b>-</b>" +
     caja("dirPlaca", f.dirPlaca, "24%", 'inputmode="numeric" placeholder="Placa"') + "</div>" +
@@ -1146,6 +1147,9 @@ function pintarEncuesta() {
   const campo = (k, titulo, tag, tipo = "text", pre) => `<div class="campo${err(k)}"><label>${titulo} <span class="tag">${tag}</span></label>` +
     `<input type="${tipo}" ${tipo === "number" ? 'inputmode="decimal"' : ""} data-t="${k}" value="${(f[k] ?? "").toString().replace(/"/g, "&quot;")}" class="${pre ? "pre" : ""}">${msg(k)}</div>`;
   const si = [["Sí"], ["No"]];
+  const auto = (titulo, valor, id) => `<div class="campo"><label>${titulo} <span class="tag">lo pone la app</span></label><div class="bloque" style="margin:0"${id ? ` id="${id}"` : ""}>${valor}</div></div>`;
+  const comienzo = () => { const x = predio(enc.id) || elemento(enc.id), q = puntoDe(enc.id);
+    return auto("ID-ESURVEY", numeroId(x)) + auto("NÚMERO_DE_ELEMENTO", x.numero) + (enc.kind === "predio" ? "" : auto("CORDX · CORDY", `${q.lng.toFixed(6)} · ${q.lat.toFixed(6)}`)); };
   const codigoONV = (k, kv, titulo) => opc(k, [["Código"], ["NV", "NV (No visible)"]], "", { titulo }) + (f[k] === "Código" ? campo(kv, "Escribe el código", "") : "");
 
   const filtro = normal(enc.buscar);
@@ -1176,77 +1180,82 @@ function pintarEncuesta() {
     else c += `<div class="campo${err("cam")}"><label>Tipo <span class="tag">llena las dimensiones</span></label><select id="selCamara"><option value="">Escoge…</option>` +
       Object.keys(CAMARAS).map((k) => `<option value="${k}"${f.cam === k ? " selected" : ""}>${enPantalla(k)}</option>`).join("") + `</select>${msg("cam")}</div>`;
     c += `<div class="bloque">Bloque que usará el agente: <b>${bloqueCamara(f) || "—"}</b></div>`;
-    if (!proy) {
-      c += campo("dimensiones", "DIMENSIONES", "precargado", "text", true);
-      c += codigoONV("pacvi", "pacviCodigo", "PACVI");
-    }
+    // desde aquí, el mismo orden de los tags del bloque en AutoCAD
+    c += `<div class="sec-t">Datos de la cámara</div>` + comienzo() + '<div id="bloqueDir"></div>';
+    if (!proy) c += codigoONV("pacvi", "pacviCodigo", "PACVI");
     c += htmlPropietario();
     if (!proy) {
-      c += `<div class="sec-t">Estado</div>`;
       c += opc("estado", [["Bueno"], ["Malo"]], "", { titulo: "ESTADO" }) + (f.estado === "Malo" ? '<div class="nota">Con «Malo» la app insertará una nota de estado en el dibujo.</div>' : "");
+      c += campo("dimensiones", "DIMENSIONES", "precargado", "text", true);
       c += campo("ocupacion", "PORCENTAJE_DE_OCUPACIÓN", "número", "number");
-      c += opc("soldada", si, "", { titulo: "CÁMARA_SOLDADA" }) + opc("apertura", si, "", { titulo: "SE_REALIZA_APERTURA" });
-      c += `<div class="sec-t">Cantidades</div>`;
       c += campo("activos", "ELEMENTOS_ACTIVOS", "número", "number") + campo("pasivos", "ELEMENTOS_PASIVOS", "número", "number") +
         campo("empalmes", "EMPALMES_EXISTENTES", "número", "number") + campo("reservas", "RESERVAS_EXISTENTES", "número", "number");
+      c += opc("soldada", si, "", { titulo: "CÁMARA_SOLDADA" }) + opc("apertura", si, "", { titulo: "SE_REALIZA_APERTURA" });
     }
-    c += '<div id="bloqueDir"></div>';
     return c + htmlObs();
   };
   const htmlPredio = () => {
     const val = (k) => String(f[k] ?? "").replace(/"/g, "&quot;");
     let c = mal.repetida ? `<div class="errores">${mal.repetida}</div>` : "";
-    c += `<div class="sec-t">Predio</div>`;
+    c += `<div class="sec-t">Qué predio es</div>`;
     c += opc("zona", [["externa", "Red externa"], ["interna", "Red interna"], ["ninguna", "Lote o parque"]], "", { titulo: "¿De dónde se atiende el predio?" });
     if (!f.zona) return c;
     c += `<div class="campo${err("bloque")}"><label>Tipo de predio</label><select id="selBloque"><option value="">Escoge…</option>` +
       BLOQUES_ZONA[f.zona].map((b) => `<option value="${b}"${f.bloque === b ? " selected" : ""}>${enPantalla(b.replace("Predio_", ""))}</option>`).join("") + `</select>${msg("bloque")}</div>`;
     if (!f.bloque) return c;
     const sug = (k, titulo) => campo(k, titulo, "sugerido");
+    const punto = puntoDe(enc.id), coord = auto("CORDX · CORDY", `${punto.lng.toFixed(6)} · ${punto.lat.toFixed(6)}`);
+    // desde aquí, el mismo orden de los tags del bloque en AutoCAD
+    c += `<div class="sec-t">Datos del predio</div>` + comienzo() + sug("pais", "PAÍS") + sug("depto", "DEPARTAMENTO/ESTADO") + sug("ciudad", "CIUDAD") + sug("barrio", "BARRIO");
     if (!esPredioHHPP(f)) {
       if (f.bloque === "Predio_Parque") c += campo("parque", "NOMBRE_DEL_PARQUE", "");
-      return c + `<div class="sec-t">Ubicación</div>` + sug("barrio", "BARRIO") + sug("ciudad", "CIUDAD") + sug("depto", "DEPARTAMENTO") + sug("pais", "PAÍS");
+      return c + coord;
     }
-    if (f.zona === "interna") c += opc("construccion", si, "", { titulo: "¿Inmueble en construcción?" });
 
     c += '<div id="bloqueDir"></div>';
     if (mal.placas) c += `<div class="errores">${mal.placas}</div>`;
+    c += msg("placa0");
     f.placas.forEach((pl, i) => {
       if (i) c += `<div class="campo${err("placa" + i)}"><label>Otra placa del mismo predio</label><div style="display:flex;gap:6px;align-items:center"><b>${f.dirCruce || ""} -</b>` +
         `<input type="text" inputmode="numeric" data-pn="${i}" value="${String(pl.n).replace(/"/g, "&quot;")}" placeholder="Placa"><button class="sec" data-quitaplaca="${i}">✕</button></div>${msg("placa" + i)}</div>`;
-      else c += msg("placa0");
-      if (f.zona !== "externa") return;
-      const op = [["Casa"], ["Local"]].concat(pl.inter.length ? [["Solo interiores", "No, solo interiores"]] : [["Solo interiores", "Solo interiores"]]);
-      c += `<div class="campo${err("propio" + i)}"><label>Inmueble propio de la placa ${placaCompleta(f, i) || ""}</label><div class="opc">` +
-        op.map(([v, t]) => `<button data-propio="${i}" data-v="${v}" class="${pl.propio === v ? "on" : ""}">${t || v}</button>`).join("") + `</div>${msg("propio" + i)}</div>`;
-      c += `<div class="campo"><label>Interiores <span class="tag">uno por uno</span></label><div style="display:flex;gap:6px">` +
-        `<select data-ti="${i}" style="width:45%">${TIPOS_INTERIOR.map(([v, t]) => `<option value="${v}"${pl.tipoNuevo === v ? " selected" : ""}>${t}</option>`).join("")}</select>` +
-        `<input type="text" inputmode="numeric" data-ni="${i}" value="${String(pl.numNuevo).replace(/"/g, "&quot;")}" placeholder="Número" style="width:30%">` +
-        `<button class="sec" data-mas="${i}">Agregar</button></div>` +
-        (pl.inter.length ? '<div class="opc" style="margin-top:6px">' + interioresDe(pl).map((x) => `<button data-quita="${i}" data-v="${x.t}|${x.n}">${x.t} ${x.n} ✕</button>`).join("") + "</div>" : "") +
-        `<div class="nota" id="notaInt${i}"></div></div>`;
     });
     c += `<button class="sec" id="btnOtraPlaca" style="width:100%;margin-bottom:10px">+ Otra placa</button>`;
-    c += `<div class="campo"><label>Torre, bloque, etapa… <span class="tag">opcional</span></label><div style="display:flex;gap:6px"><select id="selCompl" style="width:55%"><option value="">—</option>` +
-      COMPLEMENTOS.map((x) => `<option${f.complTipo === x ? " selected" : ""}>${x}</option>`).join("") + `</select><input type="text" data-t="complValor" value="${val("complValor")}" placeholder="Número o letra" style="width:45%"></div></div>`;
-    c += campo("alterna", "DIRECCIÓN_ALTERNA", "solo si tiene dirección vieja");
-
-    c += `<div class="sec-t">Cantidades</div>`;
-    if (f.zona === "externa") {
-      const n = cantidades(f);
-      c += `<div class="bloque">Casas <b>${n.casas}</b> · Aptos <b>${n.aptos}</b> · Locales <b>${n.locales}</b> (las calcula la app)</div>`;
-    } else {
-      c += campo("casas", "NUM_CASAS", "vacío = 0", "number") + campo("aptos", "NUM_APTOS", "vacío = 0", "number") + campo("locales", "NUM_LOCALES", f.construccion === "Sí" ? "1 si no hay información" : "vacío = 0", "number");
-      c += `<div class="nota">Red interna: los HHPP quedan en reserva y sin lista de interiores.</div>`;
-    }
+    c += `<div class="campo"><label>¿La dirección lleva torre, bloque, etapa…? <span class="tag">opcional</span></label><div style="display:flex;gap:6px"><select id="selCompl" style="width:55%"><option value="">No lleva</option>` +
+      COMPLEMENTOS.map((x) => `<option${f.complTipo === x ? " selected" : ""}>${x}</option>`).join("") + `</select><input type="text" data-t="complValor" value="${val("complValor")}" placeholder="¿Cuál? Ej.: 2" style="width:45%"></div>` +
+      `<div class="nota">Solo para conjuntos. Ej.: la Torre 2 queda «CL 80 # 57-30 TORRE 2».</div></div>`;
+    c += campo("alterna", "DIRECCIÓN_ALTERNA", "solo si tiene dirección vieja") + coord;
+    c += campo("conjunto", "NOMBRE_CONJUNTO", f.bloque === "Predio_Iglesia" ? "nombre de la iglesia" : f.bloque === "Predio_Gubernamental" ? "lo que funciona allí" : "opcional");
     if (f.bloque !== "Predio_Urbanización") c += campo("pisos", "NUM_PISOS", "número", "number");
 
-    c += `<div class="sec-t">Datos del sitio</div>`;
-    c += campo("conjunto", "NOMBRE_CONJUNTO", f.bloque === "Predio_Iglesia" ? "nombre de la iglesia" : f.bloque === "Predio_Gubernamental" ? "lo que funciona allí" : "opcional");
-    c += sug("barrio", "BARRIO") + sug("ciudad", "CIUDAD") + sug("depto", "DEPARTAMENTO") + sug("pais", "PAÍS");
+    if (f.zona === "externa") {
+      f.placas.forEach((pl, i) => {
+        const nombre = placaCompleta(f, i) || (i ? "nueva" : "");
+        if (!pl.inter.length && pl.propio === "Solo interiores") pl.propio = "";
+        c += `<div class="campo"><label>INTERIORES de la placa ${nombre} <span class="tag">uno por uno; si no tiene, déjalo</span></label><div style="display:flex;gap:6px">` +
+          `<select data-ti="${i}" style="width:45%">${TIPOS_INTERIOR.map(([v, t]) => `<option value="${v}"${pl.tipoNuevo === v ? " selected" : ""}>${t}</option>`).join("")}</select>` +
+          `<input type="text" inputmode="numeric" data-ni="${i}" value="${String(pl.numNuevo).replace(/"/g, "&quot;")}" placeholder="Número" style="width:30%">` +
+          `<button class="sec" data-mas="${i}">Agregar</button></div>` +
+          (pl.inter.length ? '<div class="opc" style="margin-top:6px">' + interioresDe(pl).map((x) => `<button data-quita="${i}" data-v="${x.t}|${x.n}">${x.t} ${x.n} ✕</button>`).join("") + "</div>" : "") +
+          `<div class="nota" id="notaInt${i}"></div></div>`;
+        const op = pl.inter.length ? [["Casa", "Sí, una casa"], ["Local", "Sí, un local"], ["Solo interiores", "No"]] : [["Casa"], ["Local"]];
+        const pregunta = pl.inter.length ? `Además de esos interiores, ¿en la placa ${nombre} hay una casa o un local sin número de interior?` : `¿Qué hay en la placa ${nombre}: casa o local?`;
+        c += `<div class="campo${err("propio" + i)}"><label>${pregunta}</label><div class="opc">` +
+          op.map(([v, t]) => `<button data-propio="${i}" data-v="${v}" class="${pl.propio === v ? "on" : ""}">${t || v}</button>`).join("") + `</div>${msg("propio" + i)}</div>`;
+      });
+      const n = cantidades(f);
+      c += auto("NUM_CASAS", n.casas) + auto("NUM_APTOS", n.aptos) + auto("NUM_LOCALES", n.locales);
+    } else {
+      c += auto("INTERIORES", "Pendiente si hay más de 1 (Red interna)");
+      c += campo("casas", "NUM_CASAS", "vacío = 0", "number") + campo("aptos", "NUM_APTOS", "vacío = 0", "number") + campo("locales", "NUM_LOCALES", f.construccion === "Sí" ? "1 si no hay información" : "vacío = 0", "number");
+    }
+    const total = totalDe(cantidades(f)), interna = f.zona === "interna";
+    c += auto("HHPP_EFECTIVOS", interna ? 0 : total) + auto("HHPP_RESERVA", interna ? total : 0, "vistaReserva");
+    c += auto("REQUIERE_RED_INTERNA", interna ? "Sí" : "No") + auto("REQUIERE_PERMISOS", interna ? "Sí" : "No");
+    c += interna ? opc("construccion", si, "", { titulo: "EN_CONSTRUCCIÓN" }) : auto("EN_CONSTRUCCIÓN", "No");
+    c += auto("NAP_DE_ATENCIÓN · AMP_ANTERIOR", "vacíos");
 
-    if (f.zona === "interna") {
-      c += `<div class="sec-t">Contacto para el permiso</div>`;
+    if (interna) {
+      c += `<div class="sec-t">Contacto para el permiso (va en OBSERVACIONES)</div>`;
       c += opc("sinContacto", [["Sí", "Sin información de contacto"]], "", { titulo: "Si no conseguiste contacto" });
       if (f.sinContacto !== "Sí") {
         c += campo("contNombre", "Nombre", "");
@@ -1293,36 +1302,29 @@ function pintarEncuesta() {
   } else h += `<div class="nota">Poste proyectado: bloque PT_Proyectado, sin estado y con ocupación 0.</div>`;
   h += `<div class="bloque">Bloque que usará el agente: <b>${bloque === "NO_EXISTE" ? "⚠ no existe esa combinación" : bloque || "—"}</b></div>`;
 
-  if (!proy) {
-  h += `<div class="sec-t">Datos del poste</div>`;
-  h += campo("material", "MATERIAL_DEL_POSTE", "precargado", "text", true);
-  h += campo("altura", "ALTURA_(M)", f.estructura === "concreto" && f.trf !== "Sí" ? "se escribe: define el bloque" : "precargado", "number", true);
-  h += campo("carga", "CARGA_(KGF)", f.estructura === "concreto" && f.trf !== "Sí" ? "510, 750, 1050 o 1350" : "precargado", "number", true);
-  h += opc("alumbrado", si, "precargado Sí en alumbrado", { titulo: "ALUMBRADO_PÚBLICO" });
-  h += opc("tipoPoste", [["Eléctrico"], ["Mixto"], ["Telemático"]], "", { titulo: "TIPO_DE_POSTE" });
-  h += opc("maniobra", si, "precargado", { titulo: "POSTE_CON_MANIOBRA" });
-  if (f.maniobra === "Sí") h += codigoONV("trfCodigo", "trfCodigoValor", "CÓDIGO_TRANSFORMADOR");
-  h += codigoONV("pacvi", "pacviCodigo", "PACVI");
-
-  }
+  // desde aquí, el mismo orden de los tags del bloque en AutoCAD
+  h += `<div class="sec-t">Datos del poste</div>` + comienzo() + '<div id="bloqueDir"></div>';
+  if (!proy) h += codigoONV("pacvi", "pacviCodigo", "PACVI");
   h += htmlPropietario();
-
   if (!proy) {
-  h += `<div class="sec-t">Estado y red</div>`;
-  h += opc("estado", [["Bueno"], ["Malo"]], "", { titulo: "ESTADO" }) + (f.estado === "Malo" ? '<div class="nota">Con «Malo» la app insertará una nota de estado en el dibujo.</div>' : "");
-  h += campo("ocupacion", "PORCENTAJE_DE_OCUPACIÓN", proy ? "siempre 0 en proyectados" : "número", "number", proy);
-  h += opc("continuidad", si, "", { titulo: "CONTINUIDAD_ELÉCTRICA" });
-  h += opc("finRed", si, "", { titulo: "POSTE_FIN_DE_RED" });
-  h += opc("cruceta", si, "", { titulo: "CRUCETA" });
-  if (f.cruceta === "Sí") h += opc("crucetaTipo", [["existente", "Solo existente"], ["proyectada", "Solo proyectada"], ["ambas", "Existente y proyectada"]], "", { titulo: "¿Qué cruceta?" });
-  h += opc("bajante", si, "", { titulo: "TUBO_BAJANTE" });
-
-  h += `<div class="sec-t">Cantidades</div>`;
-  h += campo("activos", "ELEMENTOS_ACTIVOS", "número", "number") + campo("pasivos", "ELEMENTOS_PASIVOS", "número", "number") +
-    campo("empalmes", "NÚMERO_DE_EMPALMES", "número", "number") + campo("reservas", "RESERVAS", "número", "number");
-
+    const seEscribe = f.estructura === "concreto" && f.trf !== "Sí";
+    h += campo("material", "MATERIAL_DEL_POSTE", "precargado", "text", true);
+    h += opc("estado", [["Bueno"], ["Malo"]], "", { titulo: "ESTADO" }) + (f.estado === "Malo" ? '<div class="nota">Con «Malo» la app insertará una nota de estado en el dibujo.</div>' : "");
+    h += campo("altura", "ALTURA_(M)", seEscribe ? "se escribe: define el bloque" : "precargado", "number", true);
+    h += campo("carga", "CARGA_(KGF)", seEscribe ? "510, 750, 1050 o 1350" : "precargado", "number", true);
+    h += opc("alumbrado", si, "precargado Sí en alumbrado", { titulo: "ALUMBRADO_PÚBLICO" });
+    h += opc("tipoPoste", [["Eléctrico"], ["Mixto"], ["Telemático"]], "", { titulo: "TIPO_DE_POSTE" });
+    h += opc("maniobra", si, "precargado", { titulo: "POSTE_CON_MANIOBRA" });
+    if (f.maniobra === "Sí") h += codigoONV("trfCodigo", "trfCodigoValor", "CÓDIGO_TRANSFORMADOR");
+    h += campo("ocupacion", "PORCENTAJE_DE_OCUPACIÓN", "número", "number");
+    h += opc("continuidad", si, "", { titulo: "CONTINUIDAD_ELÉCTRICA" });
+    h += opc("finRed", si, "", { titulo: "POSTE_FIN_DE_RED" });
+    h += opc("cruceta", si, "", { titulo: "CRUCETA" });
+    if (f.cruceta === "Sí") h += opc("crucetaTipo", [["existente", "Solo existente"], ["proyectada", "Solo proyectada"], ["ambas", "Existente y proyectada"]], "", { titulo: "¿Qué cruceta?" });
+    h += opc("bajante", si, "", { titulo: "TUBO_BAJANTE" });
+    h += campo("activos", "ELEMENTOS_ACTIVOS", "número", "number") + campo("pasivos", "ELEMENTOS_PASIVOS", "número", "number") +
+      campo("empalmes", "NÚMERO_DE_EMPALMES", "número", "number") + campo("reservas", "RESERVAS", "número", "number");
   }
-  h += '<div id="bloqueDir"></div>';
   h += htmlObs();
   }
 
@@ -1343,7 +1345,7 @@ function pintarEncuesta() {
     delete mal[b.dataset.k];
     pintarEncuesta();
   }));
-  cuerpo.querySelectorAll("[data-t]").forEach((i) => (i.oninput = () => { f[i.dataset.t] = i.value; delete mal[i.dataset.t]; if (i.dataset.t === "ocupacion") f.tocoOcupacion = true; if (["altura", "carga"].includes(i.dataset.t)) $("encBody").querySelector(".bloque b").textContent = bloqueDe(f) === "NO_EXISTE" ? "⚠ no existe esa combinación" : bloqueDe(f) || "—"; }));
+  cuerpo.querySelectorAll("[data-t]").forEach((i) => (i.oninput = () => { f[i.dataset.t] = i.value; delete mal[i.dataset.t]; if (i.dataset.t === "ocupacion") f.tocoOcupacion = true; if ($("vistaReserva")) $("vistaReserva").textContent = f.zona === "interna" ? totalDe(cantidades(f)) : 0; if (["altura", "carga"].includes(i.dataset.t)) $("encBody").querySelector(".bloque b").textContent = bloqueDe(f) === "NO_EXISTE" ? "⚠ no existe esa combinación" : bloqueDe(f) || "—"; }));
   if ($("btnDictar")) $("btnDictar").onclick = dictar;
   if (enc.kind === "linea") cuerpo.querySelectorAll("[data-t]").forEach((i) => i.addEventListener("input", () => {
     const l = lineaDe(enc.id);
