@@ -174,7 +174,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 30</div>
+    <div class="nota">Prototipo 31</div>
   </div>
 </div>
 
@@ -892,6 +892,7 @@ function resumenHHPP(f) {
 
 function abrirEncuestaPredio(p, nuevo) {
   const f = { ...nuevaEncuestaPredio(), ...JSON.parse(JSON.stringify(p.encuesta || {})) };
+  f.placas.forEach((pl) => { if (!TIPOS_INTERIOR.some(([v]) => v === pl.tipoNuevo)) pl.tipoNuevo = "IN"; });
   enc = { kind: "predio", id: p.id, f, mal: {}, buscar: "", nuevo: !!nuevo };
   cerrarFicha();
   $("encTitulo").textContent = `Encuesta · Predio Pr${p.numero}${nuevo ? " (obligatoria)" : ""}`;
@@ -918,6 +919,9 @@ function guardarPredio() {
   }
   const c = cantidades(f), total = esPredioHHPP(f) ? totalDe(c) : 0, reserva = f.zona === "interna";
   const respuestas = { ...f, t: Date.now() };
+  // nombre del conjunto y pisos solo existen en Red interna (Urbanización no lleva pisos): no se guarda lo que no se ve
+  if (f.zona !== "interna") respuestas.conjunto = "";
+  if (f.zona !== "interna" || f.bloque === "Predio_Urbanización") respuestas.pisos = "";
   if (f.zona === "externa") Object.assign(respuestas, c, { construccion: "No" });
   Object.assign(respuestas, {
     direccion: esPredioHHPP(f) ? dirBloque(f) : "", direcciones: esPredioHHPP(f) ? direccionesDe(f) : [],
