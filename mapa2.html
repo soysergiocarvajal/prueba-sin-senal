@@ -174,7 +174,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 36</div>
+    <div class="nota">Prototipo 37</div>
   </div>
 </div>
 
@@ -293,8 +293,6 @@ let datos = JSON.parse(localStorage.getItem("mapa2Datos") || "{}");
 datos.elementos = datos.elementos || [];
 datos.lineas = datos.lineas || [];
 datos.predios = datos.predios || [];
-// si la app se cerró con la encuesta de un predio nuevo sin guardar, ese contorno no se conserva
-datos.predios = datos.predios.filter((p) => !(p.sinGuardar && !p.encuesta));
 datos.lineas.forEach((l, i) => { l.id = l.id || "L" + (l.t || 0) + "-" + i; });
 // ID-ESURVEY (provisional: consecutivo de este celular). Lo ya sembrado sin ID lo recibe aquí.
 datos.contadorId = datos.contadorId || 0;
@@ -316,6 +314,7 @@ let movimiento = null;     // elemento que se está moviendo: {id, antes, volver
 let relojPulso = null;
 let lineasPintadas = [];
 const pasado = [], futuro = [];   // para las flechas deshacer y rehacer
+const PASOS_ATRAS = 10;
 
 const guardar = () => localStorage.setItem("mapa2Datos", JSON.stringify(datos));
 const vivos = (lista) => lista.filter((x) => !x.eliminado);
@@ -327,6 +326,7 @@ const siguienteNumero = (lista) => lista.reduce((m, x) => Math.max(m, x.numero),
 // Todo cambio pasa por aquí, para poder deshacerlo
 function cambiar(accion) {
   pasado.push(JSON.stringify(datos));
+  if (pasado.length > PASOS_ATRAS) pasado.shift();
   futuro.length = 0;
   accion();
   guardar();
@@ -335,7 +335,9 @@ function cambiar(accion) {
 function viajar(desde, hacia, texto) {
   if (!desde.length) return avisar(`No hay nada para ${texto}.`);
   hacia.push(JSON.stringify(datos));
+  const borradores = datos.predios.filter((x) => x.borrador && !x.encuesta);
   datos = JSON.parse(desde.pop());
+  borradores.forEach((b) => { const x = predio(b.id); if (x && !x.encuesta) Object.assign(x, { borrador: b.borrador, consignada: b.consignada }); });
   guardar();
   cerrarFicha();
   redibujar();
@@ -460,26 +462,30 @@ function pintarLineas(marcados = []) {
   });
 }
 
+// Figurita que se dibuja dentro de cada predio ya llenado
+const FIGURA = { Predio_Casa: "🏠", Predio_Iglesia: "⛪", Predio_Gubernamental: "🏛️", Predio_Comercial: "🏪", Predio_Salud: "🏥", Predio_Deportivo: "⚽",
+  Predio_Transporte: "🚌", Predio_Cultural: "🎭", Predio_Educativo: "🏫", "Predio_Urbanización": "🏘️", Predio_Edificio: "🏢", Predio_Lote: "🟫", Predio_Parque: "🌳" };
 function redibujar(marcados = []) {
   pintados.forEach((o) => o.setMap(null));
   pintados = [];
   const tocable = !modo || !!TIPOS[modo];
 
   vivos(datos.predios).forEach((p) => {
+    const color = p.encuesta ? COLOR_PREDIO : "#e53935";   // rojo = falta llenar la encuesta
     const forma = poner(new google.maps.Polygon({
       map: mapa, paths: p.vertices, clickable: tocable, zIndex: 1,
-      strokeColor: marcados.includes(p.id) ? "#ff1744" : COLOR_PREDIO, strokeWeight: 2.5, fillColor: COLOR_PREDIO, fillOpacity: 0.12,
+      strokeColor: marcados.includes(p.id) ? "#ff1744" : color, strokeWeight: 2.5, fillColor: color, fillOpacity: p.encuesta ? 0.12 : 0.25,
     }));
     if (tocable) forma.addListener("click", () => fichaPredio(p));
     // lado del frente, más grueso, y su vértice central
     const a = p.vertices[p.frente], b = p.vertices[(p.frente + 1) % p.vertices.length];
-    poner(new google.maps.Polyline({ map: mapa, path: [a, b], strokeColor: COLOR_PREDIO, strokeWeight: 5, clickable: false, zIndex: 2 }));
-    p.vertices.forEach((v) => poner(punto(v, false, COLOR_PREDIO)));
+    poner(new google.maps.Polyline({ map: mapa, path: [a, b], strokeColor: color, strokeWeight: 5, clickable: false, zIndex: 2 }));
+    p.vertices.forEach((v) => poner(punto(v, false, color)));
     poner(punto(p.centro, true, "#d50000"));
-    if (p.encuesta?.reserva) {
-      const medio = { lat: p.vertices.reduce((t, v) => t + v.lat, 0) / p.vertices.length, lng: p.vertices.reduce((t, v) => t + v.lng, 0) / p.vertices.length };
-      poner(new google.maps.Marker({ map: mapa, position: medio, clickable: false, zIndex: 3, icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 }, label: { text: "RESERVA", color: "#ffffff", fontSize: "11px", fontWeight: "700", className: "rotulo" } }));
-    }
+    // figurita según el tipo de predio (o «SIN LLENAR») en el centro del contorno
+    const medio = { lat: p.vertices.reduce((t, v) => t + v.lat, 0) / p.vertices.length, lng: p.vertices.reduce((t, v) => t + v.lng, 0) / p.vertices.length };
+    const texto = p.encuesta ? (FIGURA[p.encuesta.bloque] || "🏠") + (p.encuesta.reserva ? " RESERVA" : "") : "SIN LLENAR";
+    poner(new google.maps.Marker({ map: mapa, position: medio, clickable: false, zIndex: 3, icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 }, label: { text: texto, color: "#ffffff", fontSize: p.encuesta && !p.encuesta.reserva ? "22px" : "11px", fontWeight: "700", className: "rotulo" } }));
   });
 
   pintarLineas(marcados);
@@ -896,11 +902,12 @@ function resumenHHPP(f) {
 }
 
 function abrirEncuestaPredio(p, nuevo) {
-  const f = { ...nuevaEncuestaPredio(), ...JSON.parse(JSON.stringify(p.encuesta || {})) };
+  const f = { ...nuevaEncuestaPredio(), ...JSON.parse(JSON.stringify(p.borrador || p.encuesta || {})) };
   f.placas.forEach((pl) => { if (!TIPOS_INTERIOR.some(([v]) => v === pl.tipoNuevo)) pl.tipoNuevo = "IN"; });
   if ($("conf")) $("conf").remove();
-  enc = { kind: "predio", id: p.id, f, mal: {}, buscar: "", nuevo: !!nuevo, consignada: !!p.encuesta?.direccion };
+  enc = { kind: "predio", id: p.id, f, mal: {}, buscar: "", nuevo: !!nuevo, consignada: p.borrador ? !!p.consignada : !!p.encuesta?.direccion };
   cerrarFicha();
+  if (p.encuesta) enc.original = huella({ ...nuevaEncuestaPredio(), ...p.encuesta });
   $("encTitulo").textContent = `Encuesta · Predio Pr${p.numero}${nuevo ? " (obligatoria)" : ""}`;
   $("encCancelar").textContent = nuevo ? "No sembrar" : "Cancelar";
   $("encuesta").hidden = false;
@@ -910,6 +917,24 @@ function abrirEncuestaPredio(p, nuevo) {
   if (!f.depto || !f.ciudad || !f.pais) sugerirUbicacion(p.centro);
 }
 
+// Lo que se va escribiendo se guarda como borrador: si entra una llamada o se cierra la app, no se pierde
+function guardarBorrador() {
+  const x = enc?.kind === "predio" && predio(enc.id);
+  if (!x) return;
+  x.borrador = enc.f;
+  x.consignada = enc.consignada;
+  guardar();
+  localStorage.setItem("mapa2Abierta", x.id);
+}
+// Al cerrar la encuesta: un predio con encuesta descarta el borrador; uno sin llenar (rojo) lo conserva
+function soltarBorrador(id, terminado) {
+  localStorage.removeItem("mapa2Abierta");
+  const x = predio(id);
+  if (!x || !(terminado || x.encuesta)) return;
+  delete x.borrador;
+  delete x.consignada;
+  guardar();
+}
 function guardarPredio() {
   const { id, f, nuevo } = enc;
   f.placas.forEach((_, i) => agregarInterior(f, i));
@@ -943,7 +968,8 @@ function guardarPredio() {
   });
   $("encuesta").hidden = true;
   enc = null;
-  if (nuevo) { predio(id).encuesta = respuestas; delete predio(id).sinGuardar; guardar(); redibujar(); }
+  soltarBorrador(id, true);
+  if (nuevo) { predio(id).encuesta = respuestas; guardar(); redibujar(); }
   else cambiar(() => { predio(id).encuesta = respuestas; });
   avisar(nuevo ? "Predio y encuesta guardados. Dibuja el siguiente." : "Encuesta guardada.");
 }
@@ -951,15 +977,19 @@ function guardarPredio() {
 function resumenPredio(p) {
   const r = p.encuesta;
   if (!r) return '<div class="nota">Encuesta: sin llenar.</div><button id="fEncuesta">Llenar encuesta</button>';
-  const filas = [["Bloque", r.bloque]];
-  if (esPredioHHPP(r)) filas.push(["Dirección", r.direccion || "—"], ["Interiores", r.interiores || "—"],
-    ["Casas / aptos / locales", `${r.casas || 0} / ${r.aptos || 0} / ${r.locales || 0}`], ["HHPP efectivos / reserva", `${r.efectivos} / ${r.reserva}`]);
+  // primero lo principal; después cada dirección completa con sus interiores
+  const filas = [["Bloque", r.bloque], ["Barrio", r.barrio || "—"]];
+  if (esPredioHHPP(r)) filas.push(["Conjunto", r.conjunto || "No lleva"]);
   if (r.parque) filas.push(["Parque", r.parque]);
-  if (r.conjunto) filas.push(["Nombre", r.conjunto]);
-  if (r.alterna) filas.push(["Dirección alterna", r.alterna]);
-  filas.push(["Barrio", r.barrio || "—"], ["Observaciones", r.obsFinal || "—"]);
-  const lista = r.lineas?.length ? '<div class="nota"><b>Lista de inmuebles</b><br>' + r.lineas.map((d, i) => `${numeroId(p)}-${i + 1}: ${escHtml(d)}`).join("<br>") + "</div>" : "";
-  return `<div class="resumen">${filas.map(([a, b]) => `<div><span>${a}</span><b>${escHtml(b)}</b></div>`).join("")}</div>${lista}<button id="fEncuesta">Editar encuesta</button>`;
+  const direcciones = !esPredioHHPP(r) ? "" : '<div class="bloque">' + (r.placas?.length && r.dirPlaca
+    ? r.placas.map((pl, i) => `<div style="margin:6px 0"><b>${i + 1}. ${escHtml(unirDir(r, placaCompleta(r, i)))}</b><br>${escHtml(r.zona === "externa" ? textoPlaca(pl) || "—" : "Interiores pendientes")}</div>`).join("")
+    : escHtml(`${r.direccion || "—"} · ${r.interiores || ""}`)) + "</div>";
+  const resto = [];
+  if (esPredioHHPP(r)) resto.push(["Casas / aptos / locales", `${r.casas || 0} / ${r.aptos || 0} / ${r.locales || 0}`], ["HHPP efectivos / reserva", `${r.efectivos} / ${r.reserva}`]);
+  if (r.alterna) resto.push(["Dirección alterna", r.alterna]);
+  resto.push(["Observaciones", r.obsFinal || "—"]);
+  const tabla = (fs) => `<div class="resumen">${fs.map(([a, b]) => `<div><span>${a}</span><b>${escHtml(b)}</b></div>`).join("")}</div>`;
+  return `${tabla(filas)}${direcciones}${tabla(resto)}<button id="fEncuesta">Editar encuesta</button>`;
 }
 
 // ---------- Encuesta del poste ----------
@@ -1218,6 +1248,7 @@ function abrirConformacion(pl) {
   const marcas = { Casa: pl.propio === "Casa", IN: nums.IN.length > 0, LC: pl.propio === "Local" || nums.LC.length > 0 };
   // interiores de predios antiguos que aquí no se ofrecen (Casa, BG, OF): no se borran
   enc.conf = { pl, marcas, nums, texto: {}, error: "", otros: pl.inter.filter((x) => !nums[x.t]) };
+  enc.conf.original = huellaConf(enc.conf);
   pintarConformacion();
 }
 function cerrarConformacion() {
@@ -1261,8 +1292,12 @@ function pintarConformacion() {
   caja.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => { k.nums[b.dataset.del].splice(+b.dataset.j, 1); pintarConformacion(); }));
   const falla = (m) => { k.error = m; pintarConformacion(); };
   const cerrar = (propio, inter) => {
-    const perdidos = k.pl.inter.filter((x) => !k.otros.includes(x) && !inter.some((y) => y.t === x.t && y.n === x.n)).map((x) => `${x.t} ${x.n}`);
-    if (perdidos.length && !confirm(`Se van a borrar: ${perdidos.join(", ")}. ¿Continuar?`)) return pintarConformacion();
+    const faltan = k.pl.inter.filter((x) => !k.otros.includes(x) && !inter.some((y) => y.t === x.t && y.n === x.n));
+    const perdidos = faltan.map((x) => `${x.t} ${x.n}`);
+    if (perdidos.length && !confirm(`Se van a borrar: ${perdidos.join(", ")}. ¿Continuar?`)) {
+      faltan.forEach((x) => { k.marcas[x.t] = true; if (!k.nums[x.t].includes(x.n)) k.nums[x.t].push(x.n); });
+      return pintarConformacion();
+    }
     Object.assign(k.pl, { propio, inter: [...inter, ...k.otros], numNuevo: "" });
     delete enc.mal["propio" + i];
     cerrarConformacion();
@@ -1283,7 +1318,7 @@ function pintarConformacion() {
     const antes = k.pl.propio;
     if (antes === "Local" && !Casa && LC && k.nums.LC.length) {
       if (k.pl.inter.some((x) => x.t === "LC") || confirm("Antes había un local sin número. ¿Sigue existiendo además de los que escribiste?")) principal = "Local";
-    } else if ((antes === "Casa" || antes === "Local") && principal !== antes && !confirm(`Se va a quitar ${antes === "Casa" ? "la casa" : "el local"} sin número. ¿Continuar?`)) return pintarConformacion();
+    } else if ((antes === "Casa" || antes === "Local") && principal !== antes && !confirm(`Se va a quitar ${antes === "Casa" ? "la casa" : "el local"} sin número. ¿Continuar?`)) { k.marcas[antes === "Casa" ? "Casa" : "LC"] = true; return pintarConformacion(); }
     const inter = ["IN", "LC"].flatMap((t) => (k.marcas[t] ? k.nums[t].map((n) => ({ t, n })) : []));
     cerrar(principal, inter);
   };
@@ -1795,6 +1830,7 @@ function resumenEncuesta(e) {
 $("encCancelar").onclick = () => {
   if (escucha) escucha.stop();
   const nuevo = enc?.nuevo, kind = enc?.kind;
+  if (kind === "predio") soltarBorrador(enc.id);
   $("encuesta").hidden = true;
   enc = null;
   if (nuevo && pasado.length) {
@@ -1978,6 +2014,7 @@ function guardarPosicion() {
     e.historial = [...(e.historial || []), { t: Date.now(), lat: original.lat, lng: original.lng }];
     datos.lineas.forEach((l) => { if (l.encuesta && l.puntos.some((x) => x.el === id)) l.encuesta.longitud = ""; });
     pasado.push(antes);
+    if (pasado.length > PASOS_ATRAS) pasado.shift();
     futuro.length = 0;
     guardar();
   }
@@ -1990,6 +2027,7 @@ function guardarPosicion() {
 function eliminarTramoMoviendo(id) {
   const original = JSON.parse(movimiento.antes);
   pasado.push(movimiento.antes);
+  if (pasado.length > PASOS_ATRAS) pasado.shift();
   futuro.length = 0;
   original.lineas.find((x) => x.id === id).eliminado = true;
   datos.lineas.find((x) => x.id === id).eliminado = true;
@@ -2244,7 +2282,7 @@ function elegirFrente(toque) {
   const a = vertices[lado.i], b = vertices[(lado.i + 1) % vertices.length];
   const numero = siguienteNumero(datos.predios);
   const nuevo = { id: "Pr" + numero + "-" + Date.now(), numero, vertices, frente: lado.i, centro: { lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2 }, t: Date.now() };
-  cambiar(() => { nuevo.esid = nuevoId(); nuevo.sinGuardar = true; datos.predios.push(nuevo); });
+  cambiar(() => { nuevo.esid = nuevoId(); datos.predios.push(nuevo); });
   reiniciarTrazo();
   abrirEncuestaPredio(predio(nuevo.id), true);
 }
@@ -2361,7 +2399,68 @@ function iniciarMapa() {
   seguir(true);
   iniciarGps();
   pintarDato();
+  const abierta = predio(localStorage.getItem("mapa2Abierta"));   // se cerró la app con una encuesta abierta: se retoma
+  if (abierta && !abierta.eliminado) abrirEncuestaPredio(abierta);
 }
+
+// ---------- Flecha «atrás» del celular ----------
+// Cada toque deja unas entradas en el historial; al ir atrás se cierra solo la capa de encima.
+let ignorarAtras = false;
+// Pregunta en pantalla con dos respuestas; «atrás» la quita y se sigue editando
+function preguntar(texto, si, no, alSi, alNo) {
+  const d = document.createElement("div");
+  d.id = "preg";
+  d.style.cssText = "position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:20px";
+  d.innerHTML = `<div style="background:#fff;border-radius:12px;padding:18px;max-width:340px;width:100%"><p style="margin:0 0 14px;font-size:16px">${texto}</p>` +
+    `<button class="sec on" id="pregSi" style="width:100%;margin-bottom:8px">${si}</button><button class="sec" id="pregNo" style="width:100%">${no}</button></div>`;
+  document.body.appendChild(d);
+  $("pregSi").onclick = () => { d.remove(); alSi(); };
+  $("pregNo").onclick = () => { d.remove(); alNo(); };
+}
+// ¿Cambió algo? (placaSel solo dice qué placa se está mirando)
+const huella = (f) => JSON.stringify(f, (k, v) => (k === "placaSel" ? undefined : v));
+const huellaConf = (k) => JSON.stringify([k.marcas, k.nums, k.texto]);
+function salirAlMapa() {
+  guardarBorrador();
+  soltarBorrador(enc.id);
+  if (escucha) escucha.stop();
+  $("encuesta").hidden = true;
+  enc = null;
+  redibujar();
+}
+function cerrarCapa() {
+  if ($("preg")) { $("preg").remove(); return true; }
+  if ($("conf")) {   // ventana emergente -> encuesta
+    const salir = () => { cerrarConformacion(); pintarEncuesta(); };
+    if (huellaConf(enc.conf) === enc.conf.original) salir();
+    else preguntar("Hay cambios sin aceptar en esta placa. ¿Guardar antes de salir?", "Guardar", "Salir sin guardar", () => $("confOk").click(), salir);
+    return true;
+  }
+  if (!$("encuesta").hidden) {
+    if (enc?.kind === "predio") {   // al mapa; el predio sin llenar queda en rojo con lo escrito
+      if (predio(enc.id)?.encuesta && huella(enc.f) !== enc.original) preguntar("Cambiaste la encuesta de este predio. ¿Guardar antes de salir?", "Guardar", "Salir sin guardar", () => $("encGuardar").click(), salirAlMapa);
+      else salirAlMapa();
+    } else if (!enc?.nuevo) $("encCancelar").click();
+    else preguntar("El elemento todavía no está guardado.", "Guardar", "Salir sin guardar", () => $("encGuardar").click(), () => $("encCancelar").click());
+    return true;
+  }
+  if (!$("ficha").hidden) { cerrarFicha(); return true; }
+  if (!$("menu").hidden) { cerrarMenu(); return true; }
+  if (modo) { salirModo(); return true; }
+  return false;
+}
+document.addEventListener("click", () => {
+  for (let n = (history.state?.n || 0) + 1; n <= 12; n++) history.pushState({ n }, "");
+}, true);
+window.addEventListener("popstate", () => {
+  if (ignorarAtras) { ignorarAtras = false; return; }
+  if (cerrarCapa()) return;
+  const n = history.state?.n || 0;   // no hay nada abierto: se quitan las entradas que sobran y el siguiente «atrás» sale
+  if (n) { ignorarAtras = true; history.go(-n); }
+  avisar("Toca «atrás» otra vez para salir.");
+});
+["input", "change", "click"].forEach((ev) => $("encuesta").addEventListener(ev, () => setTimeout(guardarBorrador, 0), true));
+document.addEventListener("visibilitychange", () => { if (document.hidden) guardarBorrador(); });
 
 // ---------- Botones ----------
 // Cada botón del menú y de la barra llama a su función. Al final se carga Google Maps con la clave guardada.
