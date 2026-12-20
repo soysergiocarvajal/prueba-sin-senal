@@ -174,7 +174,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 31</div>
+    <div class="nota">Prototipo 33</div>
   </div>
 </div>
 
@@ -739,7 +739,7 @@ const placaCompleta = (f, i) => {
   if (!n) return "";
   return i && n.includes("-") ? n : [f.dirCruce, n].filter(Boolean).join("-");
 };
-const complemento = (f) => (f.complTipo && f.complValor.trim() ? `${SIGLA_COMPL[f.complTipo]} ${f.complValor.trim().toUpperCase()}` : "");
+const complemento = (f) => (f.zona === "interna" && f.complTipo && f.complValor.trim() ? `${SIGLA_COMPL[f.complTipo]} ${f.complValor.trim().toUpperCase()}` : "");
 const unirDir = (f, placa, extra = "") => [armarVia(f), placa ? "# " + placa : "", complemento(f), extra].filter(Boolean).join(" ");
 const dirBloque = (f) => unirDir(f, f.placas.map((_, i) => (i ? numeroPlaca(f, i) : placaCompleta(f, 0))).filter(Boolean).join("/"));
 const porNumero = (a, b) => a.n.localeCompare(b.n, "es", { numeric: true });
@@ -907,11 +907,12 @@ function abrirEncuestaPredio(p, nuevo) {
 function guardarPredio() {
   const { id, f, nuevo } = enc;
   f.placas.forEach((_, i) => agregarInterior(f, i));
+  ordenarPlacas(f);
   enc.mal = validarPredio(f, id);
   if (Object.keys(enc.mal).length) {
     const mala = f.placas.findIndex((_, i) => enc.mal["propio" + i] || enc.mal["placa" + i]);
     if (mala >= 0) f.placaSel = mala;   // muestra la placa que tiene el problema
-    if (enc.mal.direccion || enc.mal.placas) enc.editDir = true;   // si la dirección está mal, se reabre para corregirla
+    if (enc.mal.direccion || enc.mal.placas || f.placas.some((_, i) => enc.mal["placa" + i])) Object.assign(enc, { editDir: true, nueva: false });   // si la dirección está mal, se reabre para corregirla
     pintarEncuesta();
     const primero = $("encBody").querySelector(".mal, .errores");
     if (primero) primero.scrollIntoView({ block: "center" });
@@ -920,7 +921,7 @@ function guardarPredio() {
   const c = cantidades(f), total = esPredioHHPP(f) ? totalDe(c) : 0, reserva = f.zona === "interna";
   const respuestas = { ...f, t: Date.now() };
   // nombre del conjunto y pisos solo existen en Red interna (Urbanización no lleva pisos): no se guarda lo que no se ve
-  if (f.zona !== "interna") respuestas.conjunto = "";
+  if (f.zona !== "interna") respuestas.conjunto = respuestas.complTipo = respuestas.complValor = "";
   if (f.zona !== "interna" || f.bloque === "Predio_Urbanización") respuestas.pisos = "";
   if (f.zona === "externa") Object.assign(respuestas, c, { construccion: "No" });
   Object.assign(respuestas, {
@@ -1176,6 +1177,26 @@ function leerVia(f, texto) {
   else Object.assign(f, { dirTipo: "", dirNumero: t.toUpperCase(), dirCuad: "" });
 }
 
+// Deja las placas de menor a mayor (la 1 es la menor). Cada placa se mueve con sus interiores.
+function ordenarPlacas(f) {
+  if (f.placas.length < 2 || f.placas.some((_, i) => !numeroPlaca(f, i))) return;
+  const elegida = f.placas[f.placaSel || 0];
+  const lista = f.placas.map((pl, i) => ({ pl, completa: placaCompleta(f, i) }))
+    .sort((a, b) => a.completa.localeCompare(b.completa, "es", { numeric: true }));
+  const corte = lista[0].completa.lastIndexOf("-");
+  if (corte > 0) f.dirCruce = lista[0].completa.slice(0, corte);   // el prefijo lo pone la primera
+  f.dirPlaca = lista[0].completa.slice(corte + 1);
+  lista.forEach(({ pl, completa }, i) => {
+    pl.n = !i ? "" : completa.startsWith(f.dirCruce + "-") ? completa.slice(f.dirCruce.length + 1) : completa;
+  });
+  f.placas = lista.map((x) => x.pl);
+  f.placaSel = Math.max(0, f.placas.indexOf(elegida));
+}
+function otraPlaca() {
+  enc.f.placas.push(placaVacia());
+  Object.assign(enc, { nueva: true, editDir: false });
+  pintarEncuesta();
+}
 function pintarDireccion() {
   const cont = $("bloqueDir");
   if (!cont || !enc) return;
@@ -1183,11 +1204,40 @@ function pintarDireccion() {
   const activo = cont.contains(document.activeElement) ? document.activeElement.dataset.d : null;
   const esc = (t) => (t || "").replace(/"/g, "&quot;");
   const buscando = enc.dirEstado === "calculando";
-  // Con varias placas la dirección se «consigna» en un recuadro beige; se reabre con «Editar la dirección»
-  if (esPredioHHPP(f) && f.placas.length > 1 && !enc.editDir) {
-    cont.innerHTML = `<div class="sec-t">DIRECCIÓN</div><div class="bloque" id="textoDir">${escHtml(dirBloque(f)) || "Falta completar la dirección"}</div>` +
-      `<button class="sec" id="btnEditDir" style="width:100%;margin-bottom:6px">Editar la dirección</button>`;
-    $("btnEditDir").onclick = () => { enc.editDir = true; pintarDireccion(); };
+  // Con varias placas las direcciones se «consignan» en el recuadro beige, una por línea; «Editar direcciones» las despliega todas
+  const nueva = enc.nueva ? f.placas.length - 1 : -1;   // placa que se está escribiendo y aún no se ha agregado
+  const cual = enc.editDir;   // false: recuadro · "elegir": preguntar cuál · número: editar esa · true: todas (si hay errores)
+  if (esPredioHHPP(f) && f.placas.length > 1 && (cual === undefined || cual === false || cual === "elegir")) {
+    const lineas = f.placas.map((_, i) => (i !== nueva && placaCompleta(f, i) ? `${i + 1}. ${unirDir(f, placaCompleta(f, i))}` : "")).filter(Boolean);
+    cont.innerHTML = `<div class="sec-t">DIRECCIONES</div><div class="bloque">${lineas.map(escHtml).join("<br>") || "Falta completar la dirección"}</div>` +
+      (nueva > 0
+        ? `<div class="campo"><label>Otra placa del mismo predio</label><input type="text" data-pn="${nueva}" value="${esc(f.placas[nueva].n)}" placeholder="Ej.: 66 o 2-10" style="font-size:18px">` +
+          `<div class="nota">Solo el número si lleva el mismo prefijo (${f.dirCruce || "52"}). Si lleva otro, escríbela completa (2-10).</div>` +
+          `<div style="display:flex;gap:6px;margin-top:6px"><button class="sec" id="btnAgregarPlaca" style="flex:1">Agregar</button><button class="sec" id="btnCancelarPlaca" style="flex:1">Cancelar</button></div></div>`
+        : cual === "elegir" ? `<div class="campo"><label>¿Cuál dirección quieres editar?</label><div class="opc">` +
+          f.placas.map((_, i) => `<button data-editar="${i}">${i + 1}</button>`).join("") + `<button data-editar="no">Cancelar</button></div></div>`
+        : `<button class="sec" id="btnEditDir" style="width:100%;margin-bottom:6px">Editar direcciones</button>` +
+          `<button class="sec" id="btnOtraPlaca" style="width:100%;margin-bottom:10px">+ Otra placa del mismo predio</button>`);
+    if (nueva > 0) {
+      const x = cont.querySelector("[data-pn]");
+      x.oninput = () => { f.placas[nueva].n = x.value; pintarAviso(); };
+      $("btnAgregarPlaca").onclick = () => { if (!numeroPlaca(f, nueva)) return x.focus(); ordenarPlacas(f); enc.nueva = false; pintarEncuesta(); };
+      $("btnCancelarPlaca").onclick = () => { f.placas.pop(); enc.nueva = false; f.placaSel = 0; pintarEncuesta(); };
+      x.focus();
+    } else if (cual === "elegir") {
+      cont.querySelectorAll("[data-editar]").forEach((b) => (b.onclick = () => { enc.editDir = b.dataset.editar === "no" ? false : +b.dataset.editar; pintarDireccion(); }));
+    } else {
+      $("btnEditDir").onclick = () => { enc.editDir = "elegir"; pintarDireccion(); };
+      $("btnOtraPlaca").onclick = otraPlaca;
+    }
+    return;
+  }
+  if (typeof cual === "number" && cual > 0 && f.placas[cual]) {
+    cont.innerHTML = `<div class="sec-t">Editar dirección ${cual + 1}</div><div style="display:flex;gap:6px"><input type="text" data-pn="${cual}" value="${esc(f.placas[cual].n)}" style="font-size:18px"><button class="sec" data-quitaplaca="${cual}">✕</button></div>` +
+      `<div class="nota">Queda: ${escHtml(unirDir(f, placaCompleta(f, cual)))}</div><button class="sec" id="btnListoDir" style="width:100%">Aceptar</button>`;
+    cont.querySelector("[data-pn]").oninput = (e) => { f.placas[cual].n = e.target.value; pintarAviso(); cont.querySelector(".nota").textContent = "Queda: " + unirDir(f, placaCompleta(f, cual)); };
+    cont.querySelector("[data-quitaplaca]").onclick = () => { f.placas.splice(cual, 1); Object.assign(enc, { editDir: false }); f.placaSel = 0; pintarEncuesta(); };
+    $("btnListoDir").onclick = () => { if (!numeroPlaca(f, cual)) return; ordenarPlacas(f); enc.editDir = false; pintarEncuesta(); };
     return;
   }
   const caja = (k, valor, ancho, extra) => `<input type="text" data-d="${k}" value="${esc(valor)}" ${extra} style="width:${ancho};min-width:0;font-size:18px;padding:10px 6px">`;
@@ -1196,8 +1246,13 @@ function pintarDireccion() {
     caja("dirCruce", f.dirCruce, "22%", `placeholder="${buscando ? "…" : "Cruce"}"`) + "<b>-</b>" +
     caja("dirPlaca", f.dirPlaca, "24%", 'inputmode="numeric" placeholder="Placa"') + "</div>" +
     (enc.dirEstado === "fallo" && !(f.dirNumero && f.dirCruce) ? '<div class="nota">No hubo sugerencia: escríbela.</div>' : "") +
-    (f.placas.length > 1 ? '<button class="sec" id="btnListoDir" style="width:100%;margin-top:6px">Listo</button>' : "");
-  if ($("btnListoDir")) $("btnListoDir").onclick = () => { enc.editDir = false; pintarDireccion(); };
+    f.placas.map((pl, i) => (i && cual !== 0 ? `<div class="campo${enc.mal["placa" + i] ? " mal" : ""}" style="margin-top:8px"><label>Placa ${i + 1}</label><div style="display:flex;gap:6px"><input type="text" data-pn="${i}" value="${esc(pl.n)}" style="font-size:18px"><button class="sec" data-quitaplaca="${i}">✕</button></div>${enc.mal["placa" + i] ? `<div class="mal">${enc.mal["placa" + i]}</div>` : ""}</div>` : "")).join("") +
+    (f.placas.length > 1 ? '<button class="sec" id="btnListoDir" style="width:100%;margin-top:6px">Aceptar</button>' : "") +
+    (esPredioHHPP(f) && f.placas.length === 1 ? '<button class="sec" id="btnOtraPlaca" style="width:100%;margin-top:8px">+ Otra placa del mismo predio</button>' : "");
+  cont.querySelectorAll("[data-pn]").forEach((x) => (x.oninput = () => { f.placas[x.dataset.pn].n = x.value; pintarAviso(); }));
+  cont.querySelectorAll("[data-quitaplaca]").forEach((b) => (b.onclick = () => { f.placas.splice(+b.dataset.quitaplaca, 1); f.placaSel = 0; pintarEncuesta(); }));
+  if ($("btnListoDir")) $("btnListoDir").onclick = () => { ordenarPlacas(f); enc.editDir = false; pintarEncuesta(); };
+  if ($("btnOtraPlaca")) $("btnOtraPlaca").onclick = otraPlaca;
   cont.querySelectorAll("[data-d]").forEach((x) => {
     x.oninput = () => {
       x.dataset.d === "via" ? leerVia(f, x.value) : (f[x.dataset.d] = x.value.toUpperCase());
@@ -1367,14 +1422,7 @@ function pintarEncuesta() {
     if (mal.placas) c += `<div class="errores">${mal.placas}</div>`;
     c += msg("placa0");
     c += '<div id="avisoLados"></div>';
-    f.placas.forEach((pl, i) => {
-      if (!i) return;
-      c += `<div class="campo${err("placa" + i)}"><label>Otra placa del mismo predio</label><div style="display:flex;gap:6px;align-items:center"><b style="font-size:22px">/</b>` +
-        `<input type="text" data-pn="${i}" value="${String(pl.n).replace(/"/g, "&quot;")}" placeholder="Ej.: 51 o 2-10" style="font-size:18px"><button class="sec" data-quitaplaca="${i}">✕</button></div>` +
-        `<div class="nota">Solo el número si lleva el mismo prefijo (${f.dirCruce || "51A"}-${f.dirPlaca || "47"}/${pl.n || "51"}). Si lleva otro prefijo, escríbela completa (2-10).</div>${msg("placa" + i)}</div>`;
-    });
-    c += `<button class="sec" id="btnOtraPlaca" style="width:100%;margin-bottom:10px">+ Otra placa del mismo predio</button>`;
-    c += `<div class="campo"><label>¿La dirección lleva torre, bloque, etapa…? <span class="tag">opcional</span></label><div style="display:flex;gap:6px"><select id="selCompl" style="width:55%"><option value="">No lleva</option>` +
+    if (f.zona === "interna") c += `<div class="campo"><label>¿La dirección lleva torre, bloque, etapa…? <span class="tag">opcional</span></label><div style="display:flex;gap:6px"><select id="selCompl" style="width:55%"><option value="">No lleva</option>` +
       COMPLEMENTOS.map((y) => `<option${f.complTipo === y ? " selected" : ""}>${y}</option>`).join("") + `</select><input type="text" data-t="complValor" value="${val("complValor")}" placeholder="¿Cuál? Ej.: 2" style="width:45%"></div>` +
       `<div class="nota">Solo para conjuntos. Ej.: la Torre 2 queda «CL 80 # 57-30 TORRE 2».</div></div>`;
 
@@ -1523,7 +1571,6 @@ function pintarEncuesta() {
     pintarAviso();
     cuerpo.querySelectorAll("[data-selpl]").forEach((b) => (b.onclick = () => { f.placaSel = +b.dataset.selpl; pintarEncuesta(); }));
     cuerpo.querySelectorAll("[data-propio]").forEach((b) => (b.onclick = () => { f.placas[b.dataset.propio].propio = b.dataset.v; delete mal["propio" + b.dataset.propio]; pintarEncuesta(); }));
-    cuerpo.querySelectorAll("[data-pn]").forEach((x) => (x.oninput = () => { f.placas[x.dataset.pn].n = x.value; pintarAviso(); if ($("textoDir")) $("textoDir").textContent = dirBloque(f); }));
     cuerpo.querySelectorAll("[data-ti]").forEach((x) => (x.onchange = () => { f.placas[x.dataset.ti].tipoNuevo = x.value; }));
     cuerpo.querySelectorAll("[data-ni]").forEach((x) => (x.oninput = () => { f.placas[x.dataset.ni].numNuevo = x.value; }));
     cuerpo.querySelectorAll("[data-mas]").forEach((b) => (b.onclick = () => {
@@ -1537,8 +1584,6 @@ function pintarEncuesta() {
       pl.inter = pl.inter.filter((x) => !(x.t === t && x.n === n));
       pintarEncuesta();
     }));
-    cuerpo.querySelectorAll("[data-quitaplaca]").forEach((b) => (b.onclick = () => { f.placas.splice(+b.dataset.quitaplaca, 1); f.placaSel = 0; pintarEncuesta(); }));
-    if ($("btnOtraPlaca")) $("btnOtraPlaca").onclick = () => { f.placas.push(placaVacia()); enc.editDir = false; pintarEncuesta(); };
   }
   const selCam = $("selCamara");
   if (selCam) selCam.onchange = () => { f.cam = selCam.value; delete mal.cam; delete mal.dimensiones; precargarCamara(f); pintarEncuesta(); };
