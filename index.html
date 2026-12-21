@@ -6,6 +6,10 @@
 <meta name="theme-color" content="#1f4e79">
 <title>Prueba sin señal</title>
 <link rel="manifest" href="manifest.webmanifest">
+<script>
+  // El icono del celular abre esta página (index). Si se abre como app instalada, pasa al mapa vigente.
+  if (matchMedia("(display-mode: standalone)").matches || navigator.standalone) location.replace("mapa2.html");
+</script>
 <link rel="icon" href="icono-192.png">
 <style>
   :root { --azul:#1f4e79; --verde:#2e7d32; --rojo:#c62828; --gris:#f2f4f7; --texto:#1b1f24; }
