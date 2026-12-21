@@ -174,7 +174,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 37</div>
+    <div class="nota">Prototipo 39</div>
   </div>
 </div>
 
@@ -295,7 +295,11 @@ datos.lineas = datos.lineas || [];
 datos.predios = datos.predios || [];
 datos.lineas.forEach((l, i) => { l.id = l.id || "L" + (l.t || 0) + "-" + i; });
 // ID-ESURVEY (provisional: consecutivo de este celular). Lo ya sembrado sin ID lo recibe aquí.
-datos.contadorId = datos.contadorId || 0;
+// Repara IDs dañados («IDNaN») y un contador que no sea número: el contador sigue del ID más alto que exista
+const esIdBueno = (x) => /^ID\d+$/.test(String(x.esid || ""));
+const idMayor = Math.max(0, ...[...datos.elementos, ...datos.predios].filter(esIdBueno).map((x) => +x.esid.slice(2)));
+datos.contadorId = Number.isFinite(+datos.contadorId) ? Math.max(+datos.contadorId, idMayor) : idMayor;
+[...datos.elementos, ...datos.predios].forEach((x) => { if (!esIdBueno(x)) x.esid = ""; });
 [...datos.elementos, ...datos.predios].filter((x) => !x.esid).sort((a, b) => (a.t || 0) - (b.t || 0)).forEach((x) => { x.esid = "ID" + ++datos.contadorId; });
 const numeroId = (x) => String(x.esid).replace(/^ID/i, "");
 const nuevoId = () => "ID" + ++datos.contadorId;
@@ -312,10 +316,14 @@ let siguiendo = true;      // el mapa sigue al técnico hasta que mueva el mapa
 let relojAviso = null;
 let movimiento = null;     // elemento que se está moviendo: {id, antes, volverA}
 let relojPulso = null;
+let contorno = null, formaEdita = null;   // corrección del contorno de un predio
 let lineasPintadas = [];
 const pasado = [], futuro = [];   // para las flechas deshacer y rehacer
 const PASOS_ATRAS = 10;
 
+// Historial de cada elemento: solo QUIÉN lo tocó y CUÁNDO (no se guardan posiciones ni contornos anteriores).
+// Aún no hay inicio de sesión: el usuario es un marcador hasta que existan los técnicos.
+const tocar = (x, accion) => { if (x) x.toques = [...(x.toques || []), { t: Date.now(), usuario: "técnico de este celular", accion }]; };
 const guardar = () => localStorage.setItem("mapa2Datos", JSON.stringify(datos));
 const vivos = (lista) => lista.filter((x) => !x.eliminado);
 const nombre = (e) => TIPOS[e.tipo].letra + e.numero;
@@ -465,6 +473,19 @@ function pintarLineas(marcados = []) {
 // Figurita que se dibuja dentro de cada predio ya llenado
 const FIGURA = { Predio_Casa: "🏠", Predio_Iglesia: "⛪", Predio_Gubernamental: "🏛️", Predio_Comercial: "🏪", Predio_Salud: "🏥", Predio_Deportivo: "⚽",
   Predio_Transporte: "🚌", Predio_Cultural: "🎭", Predio_Educativo: "🏫", "Predio_Urbanización": "🏘️", Predio_Edificio: "🏢", Predio_Lote: "🟫", Predio_Parque: "🌳" };
+// Centro del contorno (centroide por área); si el predio es muy raro y el centro cae afuera, se usa el promedio de esquinas
+function centroide(vs) {
+  const k = Math.cos(vs[0].lat * Math.PI / 180), o = vs[0];
+  const P = vs.map((v) => ({ x: (v.lng - o.lng) * k, y: v.lat - o.lat }));
+  let A = 0, cx = 0, cy = 0;
+  P.forEach((a, i) => { const b = P[(i + 1) % P.length], f = a.x * b.y - b.x * a.y; A += f; cx += (a.x + b.x) * f; cy += (a.y + b.y) * f; });
+  const prom = { lat: vs.reduce((t, v) => t + v.lat, 0) / vs.length, lng: vs.reduce((t, v) => t + v.lng, 0) / vs.length };
+  if (Math.abs(A) < 1e-18) return prom;
+  const q = { lat: o.lat + cy / (3 * A), lng: o.lng + cx / (3 * A) / k };
+  const dentro = P.reduce((d, a, i) => { const b = P[(i + 1) % P.length], x = (q.lng - o.lng) * k, y = q.lat - o.lat;
+    return (a.y > y) !== (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x ? !d : d; }, false);
+  return dentro ? q : prom;
+}
 function redibujar(marcados = []) {
   pintados.forEach((o) => o.setMap(null));
   pintados = [];
@@ -476,14 +497,33 @@ function redibujar(marcados = []) {
       map: mapa, paths: p.vertices, clickable: tocable, zIndex: 1,
       strokeColor: marcados.includes(p.id) ? "#ff1744" : color, strokeWeight: 2.5, fillColor: color, fillOpacity: p.encuesta ? 0.12 : 0.25,
     }));
-    if (tocable) forma.addListener("click", () => fichaPredio(p));
+    if (tocable) {
+      forma.addListener("click", () => fichaPredio(p));
+      forma.addListener("mousedown", () => { soltarPulso(); relojPulso = setTimeout(() => editarContorno(p.id), PULSO_MS); });   // dedo oprimido: corregir contorno
+      forma.addListener("mouseup", soltarPulso);
+    }
+    if (modo === "contorno" && contorno?.id === p.id) {
+      formaEdita = forma;
+      p.vertices.forEach((v, i) => {
+        const m = poner(new google.maps.Marker({ map: mapa, position: v, draggable: true, zIndex: 9, icon: { path: google.maps.SymbolPath.CIRCLE, scale: 10, fillColor: "#ffffff", fillOpacity: 1, strokeColor: "#d50000", strokeWeight: 3 } }));
+        ["drag", "dragend"].forEach((ev) => m.addListener(ev, (x) => moverVertice(p.id, i, { lat: x.latLng.lat(), lng: x.latLng.lng() })));
+      });
+      // bolitas pequeñas en el medio de cada lado (menos el del frente): al arrastrarlas o tocarlas se agrega un vértice
+      p.vertices.forEach((a, i) => {
+        if (i === p.frente) return;
+        const b = p.vertices[(i + 1) % p.vertices.length];
+        const m = poner(new google.maps.Marker({ map: mapa, position: { lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2 }, draggable: true, zIndex: 8, icon: { path: google.maps.SymbolPath.CIRCLE, scale: 6, fillColor: "#ffffff", fillOpacity: 0.55, strokeColor: "#d50000", strokeWeight: 2 } }));
+        m.addListener("dragend", (x) => insertarVertice(p.id, i, { lat: x.latLng.lat(), lng: x.latLng.lng() }));
+        m.addListener("click", () => insertarVertice(p.id, i, { lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2 }));
+      });
+    }
     // lado del frente, más grueso, y su vértice central
     const a = p.vertices[p.frente], b = p.vertices[(p.frente + 1) % p.vertices.length];
     poner(new google.maps.Polyline({ map: mapa, path: [a, b], strokeColor: color, strokeWeight: 5, clickable: false, zIndex: 2 }));
     p.vertices.forEach((v) => poner(punto(v, false, color)));
     poner(punto(p.centro, true, "#d50000"));
     // figurita según el tipo de predio (o «SIN LLENAR») en el centro del contorno
-    const medio = { lat: p.vertices.reduce((t, v) => t + v.lat, 0) / p.vertices.length, lng: p.vertices.reduce((t, v) => t + v.lng, 0) / p.vertices.length };
+    const medio = centroide(p.vertices);
     const texto = p.encuesta ? (FIGURA[p.encuesta.bloque] || "🏠") + (p.encuesta.reserva ? " RESERVA" : "") : "SIN LLENAR";
     poner(new google.maps.Marker({ map: mapa, position: medio, clickable: false, zIndex: 3, icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 }, label: { text: texto, color: "#ffffff", fontSize: p.encuesta && !p.encuesta.reserva ? "22px" : "11px", fontWeight: "700", className: "rotulo" } }));
   });
@@ -542,6 +582,7 @@ function eliminarCosa(cosa, clave) {
   cambiar(() => {
     const x = [...datos.elementos, ...datos.predios].find((o) => o.id === cosa.id);
     x.eliminado = true;
+    tocar(x, "eliminó");
     if (cosa.tipo === "cruce") {
       // las líneas que el cruce partió vuelven a unirse
       vivos(datos.lineas).forEach((a) => {
@@ -550,11 +591,13 @@ function eliminarCosa(cosa, clave) {
         if (!b) return;
         a.puntos = [...a.puntos.slice(0, -1), ...b.puntos.slice(1)];
         b.eliminado = true;
+        tocar(a, "se unió al eliminar el cruce");
+        tocar(b, "se unió al eliminar el cruce");
         delete a.grupo;
         delete b.grupo;
       });
     }
-    vivos(datos.lineas).forEach((l) => { if (l.puntos.some((p) => p[clave] === cosa.id)) l.eliminado = true; });
+    vivos(datos.lineas).forEach((l) => { if (l.puntos.some((p) => p[clave] === cosa.id)) { l.eliminado = true; tocar(l, "se eliminó con su extremo"); } });
   });
   avisar(cosa.tipo === "cruce" ? "Cruce eliminado: las líneas se unieron de nuevo. Con ↶ lo recuperas." : "Eliminado, junto con sus líneas. Con ↶ lo recuperas.");
 }
@@ -590,6 +633,13 @@ function fichaElemento(e) {
 function fichaPredio(p) {
   fichaCon(`Predio Pr${p.numero}`, `<div class="nota"><b>ID-ESURVEY: ${numeroId(p)}</b> · ${p.vertices.length} vértices</div>` + resumenPredio(p) + conectadas("pr", p.id), () => eliminarCosa(p, "pr"));
   if ($("fEncuesta")) $("fEncuesta").onclick = () => abrirEncuestaPredio(p);
+  const bc = document.createElement("button");
+  bc.className = "sec";
+  bc.id = "fContorno";
+  bc.style.cssText = "width:100%;margin:6px 0";
+  bc.textContent = "Corregir contorno";
+  bc.onclick = () => editarContorno(p.id);
+  $("ficha").querySelector(".botones").before(bc);
   enlazarConectadas();
 }
 
@@ -603,7 +653,7 @@ function fichaLinea(l) {
   const [a, b] = [l.puntos[0], l.puntos[l.puntos.length - 1]].map((p) => (p.el ? nombre(elemento(p.el)) : p.pr ? "Pr" + predio(p.pr).numero : "punto libre"));
   fichaCon(`Tramo ${a} – ${b} · ${longitudDe(l)} m`,
     `<div class="nota">${clases}</div>` + (CON_DATOS.includes(claseLinea(l)) || esAcometida(...extremosDe(l)) ? resumenTramo(l) : `<select id="fTipo">${opcionesLinea()}</select>`),
-    () => { cambiar(() => { datos.lineas.find((x) => x.id === l.id).eliminado = true; }); avisar("Línea eliminada. Con ↶ la recuperas."); });
+    () => { cambiar(() => { const q = datos.lineas.find((x) => x.id === l.id); q.eliminado = true; tocar(q, "eliminó"); }); avisar("Línea eliminada. Con ↶ la recuperas."); });
   if ($("fDatos")) $("fDatos").onclick = () => abrirTramo([l.id], 0);
   if (!$("fTipo")) return;
   $("fTipo").value = l.tipo || "";
@@ -698,6 +748,7 @@ function abrirTramo(cola, i, nuevo) {
   $("encCancelar").textContent = nuevo ? "No guardar el tramo" : "Cancelar";
   $("encuesta").hidden = false;
   pintarEncuesta();
+  enc.original = huella(enc.f);
   $("encBody").scrollTop = 0;
 }
 
@@ -784,12 +835,13 @@ function textoInteriores(f) {
 }
 // Aviso (no bloquea): placas de un mismo predio con distinta paridad (pares con impares) o distinto prefijo.
 // En ciudades con direcciones viejas (Pereira, Dosquebradas) es normal, así que el técnico puede confirmarlo.
-const paridad = (f, i) => { const m = placaCompleta(f, i).match(/(\d+)\D*$/); return m ? +m[1] % 2 : null; };
+// «51A-47/50»: cada número separado por «/» cuenta (el de «2-10» es 10); si hay pares e impares, avisa
+const paridades = (f, i) => placaCompleta(f, i).split("/").map((t) => { const m = t.match(/(\d+)\D*$/); return m ? +m[1] % 2 : null; }).filter((x) => x !== null);
 function ladosDistintos(f) {
   const ps = f.placas.map((_, i) => i).filter((i) => numeroPlaca(f, i));
-  if (ps.length < 2) return "";
-  const par = new Set(ps.map((i) => paridad(f, i)).filter((x) => x !== null));
-  const pref = new Set(ps.map((i) => placaCompleta(f, i)).filter((x) => x.includes("-")).map((x) => x.split("-")[0]));   // sin guion no hay prefijo que comparar
+  if (!ps.length || (ps.length < 2 && !numeroPlaca(f, ps[0]).includes("/"))) return "";
+  const par = new Set(ps.flatMap((i) => paridades(f, i)));
+  const pref = new Set(ps.flatMap((i) => placaCompleta(f, i).split("/")).filter((x) => x.includes("-")).map((x) => x.split("-")[0]));   // sin guion no hay prefijo que comparar
   if (par.size > 1) return "Hay placas pares e impares en el mismo predio: normalmente están en lados distintos de la vía.";
   if (pref.size > 1) return "Las placas tienen prefijos distintos (otra calle).";
   return "";
@@ -891,6 +943,7 @@ async function sugerirUbicacion(p) {
     const caja = document.querySelector(`#encBody [data-t="${k}"]`);   // se escribe en la pantalla sin redibujarla (el técnico puede estar escribiendo)
     if (caja) caja.value = v;
   });
+  refrescarOriginal();
 }
 
 // Resumen que la app calcula sola: el técnico no lo edita
@@ -907,7 +960,7 @@ function abrirEncuestaPredio(p, nuevo) {
   if ($("conf")) $("conf").remove();
   enc = { kind: "predio", id: p.id, f, mal: {}, buscar: "", nuevo: !!nuevo, consignada: p.borrador ? !!p.consignada : !!p.encuesta?.direccion };
   cerrarFicha();
-  if (p.encuesta) enc.original = huella({ ...nuevaEncuestaPredio(), ...p.encuesta });
+  if (p.encuesta && !p.borrador) enc.original = huella(f);
   $("encTitulo").textContent = `Encuesta · Predio Pr${p.numero}${nuevo ? " (obligatoria)" : ""}`;
   $("encCancelar").textContent = nuevo ? "No sembrar" : "Cancelar";
   $("encuesta").hidden = false;
@@ -969,8 +1022,8 @@ function guardarPredio() {
   $("encuesta").hidden = true;
   enc = null;
   soltarBorrador(id, true);
-  if (nuevo) { predio(id).encuesta = respuestas; guardar(); redibujar(); }
-  else cambiar(() => { predio(id).encuesta = respuestas; });
+  if (nuevo) { predio(id).encuesta = respuestas; tocar(predio(id), "censó"); guardar(); redibujar(); }
+  else cambiar(() => { predio(id).encuesta = respuestas; tocar(predio(id), "editó la encuesta"); });
   avisar(nuevo ? "Predio y encuesta guardados. Dibuja el siguiente." : "Encuesta guardada.");
 }
 
@@ -985,7 +1038,7 @@ function resumenPredio(p) {
     ? r.placas.map((pl, i) => `<div style="margin:6px 0"><b>${i + 1}. ${escHtml(unirDir(r, placaCompleta(r, i)))}</b><br>${escHtml(r.zona === "externa" ? textoPlaca(pl) || "—" : "Interiores pendientes")}</div>`).join("")
     : escHtml(`${r.direccion || "—"} · ${r.interiores || ""}`)) + "</div>";
   const resto = [];
-  if (esPredioHHPP(r)) resto.push(["Casas / aptos / locales", `${r.casas || 0} / ${r.aptos || 0} / ${r.locales || 0}`], ["HHPP efectivos / reserva", `${r.efectivos} / ${r.reserva}`]);
+  if (esPredioHHPP(r)) resto.push(["Casas", r.casas || 0], ["Apartamentos", r.aptos || 0], ["Locales", r.locales || 0], ["HHPP efectivos", r.efectivos || 0], ["HHPP en reserva", r.reserva || 0]);
   if (r.alterna) resto.push(["Dirección alterna", r.alterna]);
   resto.push(["Observaciones", r.obsFinal || "—"]);
   const tabla = (fs) => `<div class="resumen">${fs.map(([a, b]) => `<div><span>${a}</span><b>${escHtml(b)}</b></div>`).join("")}</div>`;
@@ -1187,6 +1240,7 @@ async function sugerirDireccion(e) {
       if (!f.dirCruce) f.dirCruce = r.cruce.numero + r.cruce.letras + (r.cruce.sur ? " SUR" : "");
       enc.dirEstado = "ok";
       enc.dirMetros = r.metros;
+      refrescarOriginal();
       return pintarDireccion();
     }
     motivo = "No encontré calles con nomenclatura (Calle 5 Sur, Carrera 53…) cerca de este punto.";
@@ -1198,8 +1252,11 @@ async function sugerirDireccion(e) {
     Object.assign(f, { dirTipo: v.o.encuesta.dirTipo, dirNumero: v.o.encuesta.dirNumero, dirCuad: v.o.encuesta.dirCuad || "" });
     enc.sugerida = { id: numeroId(v.o), d: v.d };
   }
+  refrescarOriginal();
   pintarDireccion();
 }
+// Lo que la app rellena sola (dirección, ciudad…) no cuenta como cambio del técnico mientras él no haya tocado nada
+function refrescarOriginal() { if (enc && !enc.tocado && enc.original !== undefined) enc.original = huella(enc.f); }
 
 // Una sola línea: Calle 2 Sur # 52 - ___  (la vía y el cruce ya vienen; se tocan solo si están mal)
 const viaLarga = (f) => {
@@ -1386,8 +1443,8 @@ function pintarDireccion() {
     caja("dirCruce", f.dirCruce, "22%", `placeholder="${buscando ? "…" : "Cruce"}"`) + "<b>-</b>" +
     caja("dirPlaca", f.dirPlaca, "24%", 'inputmode="numeric" placeholder="Placa"') + "</div>" +
     (enc.dirEstado === "fallo" && !(f.dirNumero && f.dirCruce) ? '<div class="nota">No hubo sugerencia: escríbela.</div>' : "") +
-    f.placas.map((pl, i) => (i && cual !== 0 ? `<div class="campo${enc.mal["placa" + i] ? " mal" : ""}" style="margin-top:8px"><label>Placa ${i + 1}</label><div style="display:flex;gap:6px"><input type="text" data-pn="${i}" value="${esc(pl.n)}" style="font-size:18px"><button class="sec" data-quitaplaca="${i}">✕</button></div>${enc.mal["placa" + i] ? `<div class="mal">${enc.mal["placa" + i]}</div>` : ""}</div>` : "")).join("") +
-    (f.placas.length > 1 || enc.consignada ? '<button class="sec" id="btnListoDir" style="width:100%;margin-top:6px">Aceptar</button>'
+    (f.placas || []).map((pl, i) => (i && cual !== 0 ? `<div class="campo${enc.mal["placa" + i] ? " mal" : ""}" style="margin-top:8px"><label>Placa ${i + 1}</label><div style="display:flex;gap:6px"><input type="text" data-pn="${i}" value="${esc(pl.n)}" style="font-size:18px"><button class="sec" data-quitaplaca="${i}">✕</button></div>${enc.mal["placa" + i] ? `<div class="mal">${enc.mal["placa" + i]}</div>` : ""}</div>` : "")).join("") +
+    ((f.placas?.length || 0) > 1 || enc.consignada ? '<button class="sec" id="btnListoDir" style="width:100%;margin-top:6px">Aceptar</button>'
       : esPredioHHPP(f) ? '<button class="sec" id="btnListoDir" style="width:100%;margin-top:8px">Agregar dirección</button>' : "");
   cont.querySelectorAll("[data-pn]").forEach((x) => (x.oninput = () => { f.placas[x.dataset.pn].n = x.value; pintarAviso(); }));
   cont.querySelectorAll("[data-quitaplaca]").forEach((b) => (b.onclick = () => { if (!puedeBorrarPlaca(f.placas[+b.dataset.quitaplaca])) return; f.placas.splice(+b.dataset.quitaplaca, 1); f.placaSel = 0; pintarEncuesta(); }));
@@ -1483,6 +1540,7 @@ function abrirEncuesta(e, nuevo) {
   $("encCancelar").textContent = nuevo ? "No sembrar" : "Cancelar";
   $("encuesta").hidden = false;
   pintarEncuesta();
+  enc.original = huella(enc.f);
   if (!g.dirNumero && !g.dirPlaca) sugerirDireccion(e0);
 }
 
@@ -1786,11 +1844,12 @@ function guardarEncuesta() {
   if (nuevo) {
     // el poste y su encuesta cuentan como una sola acción: un ↶ quita las dos
     elemento(id).encuesta = respuestas;
+    tocar(elemento(id), "censó");
     guardar();
     redibujar();
     return avisar(kind === "camara" ? "Cámara y encuesta guardadas. Siembra la siguiente." : "Poste y encuesta guardados. Siembra el siguiente.");
   }
-  cambiar(() => { elemento(id).encuesta = respuestas; });
+  cambiar(() => { elemento(id).encuesta = respuestas; tocar(elemento(id), "editó la encuesta"); });
   avisar("Encuesta guardada.");
 }
 
@@ -1801,8 +1860,9 @@ function guardarTramo() {
   $("encuesta").hidden = true;
   enc = null;
   const clase = claseTramo(f, l);
-  if (!nuevo) { cambiar(() => { const x = lineaDe(id); x.encuesta = respuestas; if (f.obra) x.tipo = clase; }); return avisar("Datos del tramo guardados."); }
+  if (!nuevo) { cambiar(() => { const x = lineaDe(id); x.encuesta = respuestas; if (f.obra) x.tipo = clase; tocar(x, "editó la encuesta"); }); return avisar("Datos del tramo guardados."); }
   if (f.obra) l.tipo = clase;
+  tocar(l, "censó");
   l.encuesta = respuestas;   // el tramo y sus datos cuentan como una sola acción: un ↶ quita los dos
   guardar();
   redibujar();
@@ -1997,6 +2057,67 @@ function arrastrar(id, p) {
   pintarHerramienta();
 }
 
+// ---------- Corregir el contorno de un predio ----------
+// Se abre con el dedo oprimido sobre el predio o con el botón de su ficha; las bolitas blancas se arrastran.
+function editarContorno(id) {
+  const x = predio(id);
+  if (!x || contorno) return;
+  if (trazo.length || modo === "frente") return avisar("Termina o cancela el dibujo en curso antes de corregir un contorno.", true);
+  const volverA = TIPOS[modo] ? modo : null, seguia = siguiendo;
+  if (modo) salirModo();
+  cerrarMenu();
+  cerrarFicha();
+  seguir(false);
+  contorno = { id, antes: JSON.stringify(datos), volverA, seguia };
+  modo = "contorno";
+  redibujar();
+  pintarBarra();
+  pintarHerramienta();
+  mapa.panTo(x.centro);
+  if (navigator.vibrate) navigator.vibrate(60);
+  avisar("Arrastra las bolitas blancas a su sitio. Las pequeñas del medio de cada lado agregan un vértice. Luego «Guardar contorno» (o «Cancelar»).");
+}
+function insertarVertice(id, i, pos) {   // agrega un vértice entre el i y el siguiente
+  const x = predio(id);
+  x.vertices.splice(i + 1, 0, pos);
+  if (i < x.frente) x.frente++;
+  const fa = x.vertices[x.frente], fb = x.vertices[(x.frente + 1) % x.vertices.length];
+  x.centro = { lat: (fa.lat + fb.lat) / 2, lng: (fa.lng + fb.lng) / 2 };
+  redibujar();
+}
+function moverVertice(id, i, pos) {
+  const x = predio(id);
+  x.vertices[i] = pos;
+  if (i === x.frente || i === (x.frente + 1) % x.vertices.length) {   // el punto del frente queda en la mitad del lado
+    const a = x.vertices[x.frente], b = x.vertices[(x.frente + 1) % x.vertices.length];
+    x.centro = { lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2 };
+  }
+  if (formaEdita) formaEdita.setPath(x.vertices);
+}
+function guardarContorno() {
+  const { id, antes, volverA, seguia } = contorno;
+  const x = predio(id), orig = JSON.parse(antes).predios.find((q) => q.id === id);
+  const corrido = x.vertices.length !== orig.vertices.length ? 999 : Math.max(...x.vertices.map((v, i) => metros(v, orig.vertices[i])));   // 999 = se agregaron vértices
+  if (corrido > 0.05) {
+    tocar(x, "corrigió el contorno");
+    datos.lineas.forEach((l) => { if (l.puntos.some((v) => v.pr === id && metros(v, orig.centro) < 0.05)) tocar(l, "se movió un extremo"); });
+    datos.lineas.forEach((l) => {
+      let toca = false;
+      l.puntos.forEach((v) => { if (v.pr === id && metros(v, orig.centro) < 0.05) { v.lat = x.centro.lat; v.lng = x.centro.lng; toca = true; } });
+      if (toca && l.encuesta) l.encuesta.longitud = "";
+    });
+    pasado.push(antes);
+    if (pasado.length > PASOS_ATRAS) pasado.shift();
+    futuro.length = 0;
+    guardar();
+  } else datos = JSON.parse(antes);   // casi no se movió: se deja tal cual estaba
+  contorno = null;
+  salirModo();
+  if (volverA) entrarModo(volverA);
+  seguir(seguia);
+  avisar(corrido > 0.05 ? "Contorno corregido. Con ↶ vuelve al anterior." : "El contorno no cambió.");
+}
+
 // Vuelve al modo en que se estaba antes de mover
 function terminarMovimiento(volverA, seguia) {
   salirModo();
@@ -2011,7 +2132,8 @@ function guardarPosicion() {
   const distancia = metros(original, e);
   if (distancia > 0.05) {
     // se guarda la posición anterior: el censo original no se pierde
-    e.historial = [...(e.historial || []), { t: Date.now(), lat: original.lat, lng: original.lng }];
+    tocar(e, "movió el elemento");
+    datos.lineas.forEach((l) => { if (l.puntos.some((v) => v.el === id)) tocar(l, "se movió un extremo"); });
     datos.lineas.forEach((l) => { if (l.encuesta && l.puntos.some((x) => x.el === id)) l.encuesta.longitud = ""; });
     pasado.push(antes);
     if (pasado.length > PASOS_ATRAS) pasado.shift();
@@ -2031,6 +2153,7 @@ function eliminarTramoMoviendo(id) {
   futuro.length = 0;
   original.lineas.find((x) => x.id === id).eliminado = true;
   datos.lineas.find((x) => x.id === id).eliminado = true;
+  tocar(datos.lineas.find((x) => x.id === id), "eliminó");
   movimiento.antes = JSON.stringify(original);
   localStorage.setItem("mapa2Datos", movimiento.antes);
   redibujar();
@@ -2084,6 +2207,7 @@ function iniciarGps() {
 function puntosIman() {
   const lista = [];
   if (modo === "linea") vivos(datos.elementos).forEach((e) => lista.push({ lat: e.lat, lng: e.lng, el: e.id, clave: e.id, peso: 1 }));
+  if (modo === "predio") trazo.forEach((v, i) => lista.push({ lat: v.lat, lng: v.lng, clave: "trazo" + i, peso: 1 }));
   vivos(datos.predios).forEach((p) => {
     p.vertices.forEach((v, i) => lista.push({ ...v, pr: modo === "linea" ? p.id : undefined, clave: p.id + i, peso: 1 }));
     // el vértice central del frente atrae un poco más que las esquinas
@@ -2156,6 +2280,7 @@ function pintarHerramienta(guia) {
     html = `Moviendo ${nombre(e)} · ${metros(original, e).toFixed(1)} m`;
   }
   if (modo === "predio") html = "Sembrando: Predio (dibujar el contorno)";
+  if (modo === "contorno") html = "Corrigiendo el contorno del predio";
   if (modo === "frente") html = "Predio: toca el lado de la calle";
   if (modo === "linea") {
     const tipo = $("selLinea").value;
@@ -2168,16 +2293,17 @@ function pintarHerramienta(guia) {
 }
 
 function pintarBarra() {
+  const edita = modo === "mover" || modo === "contorno";
   const enCurso = trazo.length > 0 || modo === "frente";
   $("barra").hidden = !modo;
   $("flechas").hidden = enCurso;
   $("btnSalir").textContent = enCurso ? "Cancelar" : "Terminar";
-  $("btnMas").hidden = modo === "frente" || modo === "mover";
-  $("btnQuitar").hidden = modo === "frente" || modo === "mover" || !!TIPOS[modo];
+  $("btnMas").hidden = modo === "frente" || edita;
+  $("btnQuitar").hidden = modo === "frente" || edita || !!TIPOS[modo];
   $("btnGuardar").hidden = modo === "frente" || !!TIPOS[modo];
   $("btnMas").textContent = TIPOS[modo] ? `+ ${TIPOS[modo].nombre}` : modo === "predio" ? "+ Vértice" : "+ Punto";
-  $("btnGuardar").textContent = modo === "predio" ? "Cerrar contorno" : modo === "mover" ? "Guardar posición" : "Guardar";
-  if (modo === "mover") {
+  $("btnGuardar").textContent = modo === "predio" ? "Cerrar contorno" : modo === "mover" ? "Guardar posición" : modo === "contorno" ? "Guardar contorno" : "Guardar";
+  if (edita) {
     $("flechas").hidden = true;
     $("btnSalir").textContent = "Cancelar";
     $("btnGuardar").disabled = false;
@@ -2217,6 +2343,10 @@ function salirModo() {
   if (movimiento) {
     datos = JSON.parse(movimiento.antes);
     movimiento = null;
+  }
+  if (contorno) {   // se cancela: el contorno vuelve a como estaba
+    datos = JSON.parse(contorno.antes);
+    contorno = null;
   }
   modo = null;
   trazo = [];
@@ -2440,12 +2570,14 @@ function cerrarCapa() {
     if (enc?.kind === "predio") {   // al mapa; el predio sin llenar queda en rojo con lo escrito
       if (predio(enc.id)?.encuesta && huella(enc.f) !== enc.original) preguntar("Cambiaste la encuesta de este predio. ¿Guardar antes de salir?", "Guardar", "Salir sin guardar", () => $("encGuardar").click(), salirAlMapa);
       else salirAlMapa();
-    } else if (!enc?.nuevo) $("encCancelar").click();
+    } else if (!enc?.nuevo && (enc.original === undefined || huella(enc.f) === enc.original)) $("encCancelar").click();
+    else if (!enc?.nuevo) preguntar("Cambiaste esta encuesta. ¿Guardar antes de salir?", "Guardar", "Salir sin guardar", () => $("encGuardar").click(), () => $("encCancelar").click());
     else preguntar("El elemento todavía no está guardado.", "Guardar", "Salir sin guardar", () => $("encGuardar").click(), () => $("encCancelar").click());
     return true;
   }
   if (!$("ficha").hidden) { cerrarFicha(); return true; }
   if (!$("menu").hidden) { cerrarMenu(); return true; }
+  if (modo === "contorno") { $("btnSalir").click(); return true; }   // cancela y devuelve la herramienta anterior
   if (modo) { salirModo(); return true; }
   return false;
 }
@@ -2459,7 +2591,7 @@ window.addEventListener("popstate", () => {
   if (n) { ignorarAtras = true; history.go(-n); }
   avisar("Toca «atrás» otra vez para salir.");
 });
-["input", "change", "click"].forEach((ev) => $("encuesta").addEventListener(ev, () => setTimeout(guardarBorrador, 0), true));
+["input", "change", "click"].forEach((ev) => $("encuesta").addEventListener(ev, () => { if (enc) enc.tocado = true; setTimeout(guardarBorrador, 0); }, true));
 document.addEventListener("visibilitychange", () => { if (document.hidden) guardarBorrador(); });
 
 // ---------- Botones ----------
@@ -2497,6 +2629,13 @@ $("btnAdelante").onclick = () => mapa && viajar(futuro, pasado, "rehacer");
 $("btnMas").onclick = () => (TIPOS[modo] ? sembrar(modo) : agregarVertice());
 $("btnQuitar").onclick = () => { trazo.pop(); pintarTrazo(); };
 $("btnSalir").onclick = () => {
+  if (modo === "contorno") {
+    const { volverA, seguia } = contorno;
+    salirModo();   // devuelve el contorno a como estaba
+    if (volverA) entrarModo(volverA);
+    seguir(seguia);
+    return avisar("El contorno quedó como estaba.");
+  }
   if (modo === "mover") {
     const { volverA, seguia } = movimiento;
     cerrarFicha();
@@ -2513,7 +2652,7 @@ $("btnBorrar").onclick = () => {
   cambiar(() => { datos = { elementos: [], lineas: [], predios: [] }; });
   avisar("Se borró todo. Con ↶ lo recuperas.");
 };
-$("btnGuardar").onclick = () => (modo === "mover" ? guardarPosicion() : guardarTrazo());
+$("btnGuardar").onclick = () => (modo === "mover" ? guardarPosicion() : modo === "contorno" ? guardarContorno() : guardarTrazo());
 
 function cargarGoogle(clave) {
   $("clave").hidden = true;
