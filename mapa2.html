@@ -174,7 +174,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 42</div>
+    <div class="nota">Prototipo 43</div>
   </div>
 </div>
 
@@ -472,7 +472,7 @@ function pintarLineas(marcados = []) {
 
 // Figurita que se dibuja dentro de cada predio ya llenado
 const FIGURA = { Predio_Casa: "🏠", Predio_Iglesia: "⛪", Predio_Gubernamental: "🏛️", Predio_Comercial: "🏪", Predio_Salud: "🏥", Predio_Deportivo: "⚽",
-  Predio_Transporte: "🚌", Predio_Cultural: "🎭", Predio_Educativo: "🏫", "Predio_Urbanización": "🏘️", Predio_Edificio: "🏢", Predio_Lote: "🌱", Predio_Parque: "🌳" };
+  Predio_Transporte: "🚌", Predio_Cultural: "🎭", Predio_Educativo: "🏫", "Predio_Urbanización": "🏘️", Predio_Edificio: "🏢", Predio_Lote: "🚧", Predio_Parque: "🌳" };
 // Centro del contorno (centroide por área); si el predio es muy raro y el centro cae afuera, se usa el promedio de esquinas
 function centroide(vs) {
   const k = Math.cos(vs[0].lat * Math.PI / 180), o = vs[0];
@@ -517,11 +517,12 @@ function redibujar(marcados = []) {
         m.addListener("click", () => insertarVertice(p.id, i, { lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2 }));
       });
     }
-    // lado del frente, más grueso, y su vértice central
+    // lado del frente, más grueso, y su vértice central (lotes y parques no tienen frente)
+    const conFrente = p.frente >= 0 && p.encuesta?.zona !== "ninguna";
     const a = p.vertices[p.frente], b = p.vertices[(p.frente + 1) % p.vertices.length];
-    poner(new google.maps.Polyline({ map: mapa, path: [a, b], strokeColor: color, strokeWeight: 5, clickable: false, zIndex: 2 }));
+    if (conFrente) poner(new google.maps.Polyline({ map: mapa, path: [a, b], strokeColor: color, strokeWeight: 5, clickable: false, zIndex: 2 }));
     p.vertices.forEach((v) => poner(punto(v, false, color)));
-    poner(punto(p.centro, true, "#d50000"));
+    if (conFrente) poner(punto(p.centro, true, "#d50000"));
     // figurita según el tipo de predio (o «SIN LLENAR») en el centro del contorno
     const medio = centroide(p.vertices);
     const texto = p.encuesta ? FIGURA[p.encuesta.bloque] || "🏠" : "SIN LLENAR";
@@ -877,6 +878,7 @@ function validarPredio(f, id) {
   const mal = {};
   if (!f.zona) mal.zona = "Falta responder.";
   else if (!f.bloque) mal.bloque = "Escoge el tipo de predio.";
+  if (esPredioHHPP(f) && predio(id)?.frente < 0) mal.zona = "Este contorno se dibujó como lote o parque (sin frente). Si tiene HHPP, elimínalo y dibújalo tocando el lado de la calle.";
   if (f.bloque === "Predio_Parque" && !f.parque.trim()) mal.parque = "Escribe el nombre del parque.";
   if (!esPredioHHPP(f) || !f.bloque) return mal;
   if (f.zona === "interna") {
@@ -962,6 +964,7 @@ function abrirEncuestaPredio(p, nuevo) {
   if ($("conf")) $("conf").remove();
   enc = { kind: "predio", id: p.id, f, mal: {}, buscar: "", nuevo: !!nuevo, consignada: p.borrador ? !!p.consignada : !!p.encuesta?.direccion };
   cerrarFicha();
+  if (p.frente < 0 && !f.zona) f.zona = "ninguna";
   if (p.encuesta && !p.borrador) enc.original = huella(f);
   $("encTitulo").textContent = `Encuesta · Predio Pr${p.numero}${nuevo ? " (obligatoria)" : ""}`;
   $("encCancelar").textContent = nuevo ? "No sembrar" : "Cancelar";
@@ -1361,7 +1364,10 @@ function pintarConformacion() {
   caja.querySelectorAll("[data-marca]").forEach((b) => (b.onclick = () => { const t = b.dataset.marca; k.marcas[t] = !k.marcas[t]; k.error = ""; pintarConformacion(); }));
   caja.querySelectorAll("[data-cant]").forEach((x) => (x.oninput = () => { k.cant[x.dataset.cant] = x.value; }));
   caja.querySelectorAll("[data-num]").forEach((x) => (x.oninput = () => { k.texto[x.dataset.num] = x.value; }));
-  caja.querySelectorAll("[data-add]").forEach((b) => (b.onclick = () => { agregar(b.dataset.add); pintarConformacion(); }));
+  // «Agregar» (o Intro) deja el cursor en el mismo cuadro para que el teclado del celular no se esconda
+  const sumar = (t) => { agregar(t); pintarConformacion(); const x = $("conf")?.querySelector(`[data-num="${t}"]`); if (x) x.focus(); };
+  caja.querySelectorAll("[data-add]").forEach((b) => { b.onmousedown = (e) => e.preventDefault(); b.onclick = () => sumar(b.dataset.add); });
+  caja.querySelectorAll("[data-num]").forEach((x) => (x.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); sumar(x.dataset.num); } }));
   caja.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => { k.nums[b.dataset.del].splice(+b.dataset.j, 1); pintarConformacion(); }));
   const falla = (m) => { k.error = m; pintarConformacion(); };
   const cerrar = (propio, inter) => {
@@ -2108,13 +2114,14 @@ function insertarVertice(id, i, pos) {   // agrega un vértice entre el i y el s
   x.vertices.splice(i + 1, 0, pos);
   if (i < x.frente) x.frente++;
   const fa = x.vertices[x.frente], fb = x.vertices[(x.frente + 1) % x.vertices.length];
-  x.centro = { lat: (fa.lat + fb.lat) / 2, lng: (fa.lng + fb.lng) / 2 };
+  x.centro = x.frente < 0 ? centroide(x.vertices) : { lat: (fa.lat + fb.lat) / 2, lng: (fa.lng + fb.lng) / 2 };
   redibujar();
 }
 function moverVertice(id, i, pos) {
   const x = predio(id);
   x.vertices[i] = pos;
-  if (i === x.frente || i === (x.frente + 1) % x.vertices.length) {   // el punto del frente queda en la mitad del lado
+  if (x.frente < 0) x.centro = centroide(x.vertices);
+  else if (i === x.frente || i === (x.frente + 1) % x.vertices.length) {   // el punto del frente queda en la mitad del lado
     const a = x.vertices[x.frente], b = x.vertices[(x.frente + 1) % x.vertices.length];
     x.centro = { lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2 };
   }
@@ -2237,7 +2244,7 @@ function puntosIman() {
   vivos(datos.predios).forEach((p) => {
     p.vertices.forEach((v, i) => lista.push({ ...v, pr: modo === "linea" ? p.id : undefined, clave: p.id + i, peso: 1 }));
     // el vértice central del frente atrae un poco más que las esquinas
-    if (modo === "linea") lista.push({ ...p.centro, pr: p.id, clave: p.id + "f", peso: 1.4 });
+    if (modo === "linea" && p.frente >= 0 && p.encuesta?.zona !== "ninguna") lista.push({ ...p.centro, pr: p.id, clave: p.id + "f", peso: 1.4 });
   });
   return lista;
 }
@@ -2334,10 +2341,10 @@ function pintarBarra() {
   $("barra").hidden = !modo;
   $("flechas").hidden = enCurso;
   $("btnSalir").textContent = enCurso ? "Cancelar" : "Terminar";
-  $("btnMas").hidden = modo === "frente" || edita;
+  $("btnMas").hidden = edita;
   $("btnQuitar").hidden = modo === "frente" || edita || !!TIPOS[modo];
   $("btnGuardar").hidden = modo === "frente" || !!TIPOS[modo];
-  $("btnMas").textContent = TIPOS[modo] ? `+ ${TIPOS[modo].nombre}` : modo === "predio" ? "+ Vértice" : "+ Punto";
+  $("btnMas").textContent = modo === "frente" ? "Lote o parque" : TIPOS[modo] ? `+ ${TIPOS[modo].nombre}` : modo === "predio" ? "+ Vértice" : "+ Punto";
   $("btnGuardar").textContent = modo === "predio" ? "Cerrar contorno" : modo === "mover" ? "Guardar posición" : modo === "contorno" ? "Guardar contorno" : "Guardar";
   if (edita) {
     $("flechas").hidden = true;
@@ -2413,7 +2420,7 @@ function guardarTrazo() {
     dibujoTrazo = [new google.maps.Polygon({ map: mapa, paths: trazo, strokeColor: COLOR_PREDIO, strokeWeight: 4, fillColor: COLOR_PREDIO, fillOpacity: 0.2, clickable: false, zIndex: 4 })];
     pintarBarra();
     pintarHerramienta();
-    avisar("Toca el lado que da a la calle.");
+    avisar("Toca el lado que da a la calle. Si es un lote o un parque, toca «Lote o parque».");
     return;
   }
   let tipo = $("selLinea").value || null;
@@ -2452,10 +2459,14 @@ function elegirFrente(toque) {
   const lados = trazo.map((a, i) => ({ i, d: aLado(toque, a, trazo[(i + 1) % trazo.length]) }));
   const lado = lados.reduce((m, l) => (l.d < m.d ? l : m));
   if (lado.d > 40 * metrosPorPunto(toque.lat)) return avisar("Toca más cerca de uno de los lados.");
+  sembrarPredio(lado.i);
+}
+// Crea el predio. «frente» es el lado de la calle; -1 en lotes y parques (no tienen atención): el punto es el centro
+function sembrarPredio(frente) {
   const vertices = trazo.map((v) => ({ lat: v.lat, lng: v.lng }));
-  const a = vertices[lado.i], b = vertices[(lado.i + 1) % vertices.length];
+  const a = vertices[frente], b = vertices[(frente + 1) % vertices.length];
   const numero = siguienteNumero(datos.predios);
-  const nuevo = { id: "Pr" + numero + "-" + Date.now(), numero, vertices, frente: lado.i, centro: { lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2 }, t: Date.now() };
+  const nuevo = { id: "Pr" + numero + "-" + Date.now(), numero, vertices, frente, centro: frente < 0 ? centroide(vertices) : { lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2 }, t: Date.now() };
   cambiar(() => { nuevo.esid = nuevoId(); datos.predios.push(nuevo); });
   reiniciarTrazo();
   abrirEncuestaPredio(predio(nuevo.id), true);
@@ -2675,7 +2686,7 @@ $("btnLinea").onclick = () => mapa && entrarModo("linea");
 $("btnRevisar").onclick = () => mapa && revisar();
 $("btnAtras").onclick = () => mapa && viajar(pasado, futuro, "deshacer");
 $("btnAdelante").onclick = () => mapa && viajar(futuro, pasado, "rehacer");
-$("btnMas").onclick = () => (TIPOS[modo] ? sembrar(modo) : agregarVertice());
+$("btnMas").onclick = () => (modo === "frente" ? sembrarPredio(-1) : TIPOS[modo] ? sembrar(modo) : agregarVertice());
 $("btnQuitar").onclick = () => { trazo.pop(); pintarTrazo(); };
 $("btnSalir").onclick = () => {
   if (modo === "contorno") {
