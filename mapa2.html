@@ -174,7 +174,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 43</div>
+    <div class="nota">Prototipo 44</div>
   </div>
 </div>
 
@@ -795,6 +795,8 @@ function nuevaEncuestaPredio() {
 // Nombre del conjunto: en Red interna siempre; en Red externa para todo menos una casa
 const llevaNombre = (f) => f.zona === "interna" || (f.zona === "externa" && f.bloque !== "Predio_Casa");
 const esPredioHHPP = (f) => f.zona === "externa" || f.zona === "interna";
+// Red interna SIN permiso de ingreso: solo cantidades (quedan en reserva). Con permiso se censa uno por uno, como en Red externa
+const porCantidad = (f) => f.zona === "interna" && f.permiso !== "Sí";
 const numeroPlaca = (f, i) => String(i ? f.placas[i].n : f.dirPlaca || "").trim().toUpperCase();
 // Modelo 5.2.5: «1-106/108» = 1-106 y 1-108 (sin guion hereda el prefijo); «1-106/2-10» = 1-106 y 2-10 (con guion va completa)
 const placaCompleta = (f, i) => {
@@ -818,7 +820,7 @@ function unidades(f) {
   return lista;
 }
 function cantidades(f) {
-  if (f.zona === "interna") {   // primera visita: el técnico solo dice cuántos hay en cada placa (no números de interior)
+  if (porCantidad(f)) {   // primera visita: el técnico solo dice cuántos hay en cada placa (no números de interior)
     const suma = (t) => f.placas.reduce((n, pl) => n + (+pl.cant?.[t] || 0), 0);
     return { casas: suma("Casa"), aptos: suma("IN"), locales: suma("LC") };
   }
@@ -827,7 +829,7 @@ function cantidades(f) {
 }
 const totalDe = (c) => c.casas + c.aptos + c.locales;
 function textoInteriores(f) {
-  if (f.zona === "interna") return totalDe(cantidades(f)) > 1 ? "Pendiente" : "";
+  if (porCantidad(f)) return totalDe(cantidades(f)) > 1 ? "Pendiente" : "";
   return f.placas.map((pl, i) => {
     // con varias placas, la placa va delante de cada grupo (modelo 5.2.5): «1-106 LC 101, 1-106 IN 201/202»
     const delante = f.placas.length > 1 && placaCompleta(f, i) ? placaCompleta(f, i) + " " : "";
@@ -862,11 +864,11 @@ function pintarAviso() {
   $("btnLadosOk").onclick = () => { f.ladosOk = f.ladosOk === "Sí" ? "" : "Sí"; pintarAviso(); };
 }
 function direccionesDe(f) {   // solo las que tienen vía y placa: son las que se pueden comparar
-  if (f.zona === "interna") return f.placas.map((_, i) => (armarVia(f) && numeroPlaca(f, i) ? unirDir(f, placaCompleta(f, i)) : "")).filter(Boolean);
+  if (porCantidad(f)) return f.placas.map((_, i) => (armarVia(f) && numeroPlaca(f, i) ? unirDir(f, placaCompleta(f, i)) : "")).filter(Boolean);
   return unidades(f).filter((u) => armarVia(f) && numeroPlaca(f, u.i)).map((u) => unirDir(f, placaCompleta(f, u.i), u.interior));
 }
 function textoContacto(f) {
-  if (f.zona !== "interna" || f.sinContacto === "Sí") return "";
+  if (!porCantidad(f) || f.sinContacto === "Sí") return "";
   const tel = [f.tel1, f.tel2, f.tel3].map((x) => x.trim()).filter(Boolean).join(" / ");
   const mail = [f.mail1, f.mail2].map((x) => x.trim()).filter(Boolean).join(" / ");
   const hora = f.horario.trim().replace(/:/g, ".");
@@ -882,8 +884,9 @@ function validarPredio(f, id) {
   if (f.bloque === "Predio_Parque" && !f.parque.trim()) mal.parque = "Escribe el nombre del parque.";
   if (!esPredioHHPP(f) || !f.bloque) return mal;
   if (f.zona === "interna") {
+    if (!f.permiso) mal.permiso = "Falta responder.";
     if (!f.construccion) mal.construccion = "Falta responder.";
-    if (f.sinContacto !== "Sí") {
+    if (porCantidad(f) && f.sinContacto !== "Sí") {
       if (!f.contNombre.trim()) mal.contNombre = "Escribe el nombre o marca «Sin información de contacto».";
       if (![f.tel1, f.tel2, f.tel3, f.mail1, f.mail2].some((x) => x.trim())) mal.tel1 = "Escribe al menos un teléfono o un correo.";
       ["mail1", "mail2"].forEach((k) => { if (f[k].trim() && !/^\S+@\S+\.\S+$/.test(f[k].trim())) mal[k] = "Ese correo no tiene formato válido."; });
@@ -891,14 +894,14 @@ function validarPredio(f, id) {
   }
   f.placas.forEach((pl, i) => {
     if (f.placas.length > 1 && !numeroPlaca(f, i)) mal["placa" + i] = "Falta el número de esta placa.";
-    if (f.zona === "interna") { if (!Object.values(pl.cant || {}).some((n) => +n > 0)) mal["propio" + i] = "Falta responder."; }
+    if (porCantidad(f)) { if (!Object.values(pl.cant || {}).some((n) => +n > 0)) mal["propio" + i] = "Falta responder."; }
     else if (!pl.propio || pl.propio === "Cantidades") mal["propio" + i] = "Falta responder.";
     else if (pl.propio === "Solo interiores" && !pl.inter.length) mal["propio" + i] = "Agrega los interiores.";
   });
   // Regla de oro 1 (modelo 5.2.5): misma cantidad de direcciones y de HHPP.
   // Toda dirección lleva vía, cruce y placa; sin ellas el predio no cuadra y no se guarda.
   if (!armarVia(f) || !String(f.dirCruce || "").trim() || !numeroPlaca(f, 0)) mal.direccion = "Completa la dirección: vía, cruce y placa. Sin ella no se pueden cuadrar las direcciones con los HHPP.";
-  else if (f.zona === "externa" && direccionesDe(f).length !== totalDe(cantidades(f))) mal.direccion = `Hay ${direccionesDe(f).length} direcciones y ${totalDe(cantidades(f))} HHPP: deben ser iguales.`;
+  else if (!porCantidad(f) && direccionesDe(f).length !== totalDe(cantidades(f))) mal.direccion = `Hay ${direccionesDe(f).length} direcciones y ${totalDe(cantidades(f))} HHPP: deben ser iguales.`;
   if (f.bloque === "Predio_Urbanización" && f.construccion !== "Sí" && cantidades(f).casas === 1) mal.locales = "Una urbanización de casas tiene varias casas: toca la dirección y escribe cuántas.";
   const nums = f.placas.map((_, i) => placaCompleta(f, i)).filter(Boolean);
   if (new Set(nums).size < nums.length) mal.placas = "Hay dos placas con el mismo número.";
@@ -952,9 +955,10 @@ async function sugerirUbicacion(p) {
 
 // Resumen que la app calcula sola: el técnico no lo edita
 function resumenHHPP(f) {
-  const c = cantidades(f), total = totalDe(c), interna = f.zona === "interna";
+  const c = cantidades(f), total = totalDe(c), interna = f.zona === "interna", reserva = porCantidad(f);
   let t = `Casas <b>${c.casas}</b><br>Apartamentos <b>${c.aptos}</b><br>Locales <b>${c.locales}</b><br>`;
-  t += interna ? `HHPP en reserva <b>${total}</b><br>Requiere red interna <b>Sí</b><br>Requiere permisos <b>Sí</b><br>En construcción <b>${f.construccion || "—"}</b>` : `HHPP activos <b>${total}</b>`;
+  t += `HHPP ${reserva ? "en reserva" : "activos"} <b>${total}</b>`;
+  if (interna) t += `<br>Requiere red interna <b>Sí</b><br>Requiere permisos <b>${reserva ? "Sí" : "No"}</b><br>En construcción <b>${f.construccion || "—"}</b>`;
   return t;
 }
 
@@ -1009,7 +1013,7 @@ function guardarPredio() {
     if (primero) primero.scrollIntoView({ block: "center" });
     return;
   }
-  const c = cantidades(f), total = esPredioHHPP(f) ? totalDe(c) : 0, reserva = f.zona === "interna";
+  const c = cantidades(f), total = esPredioHHPP(f) ? totalDe(c) : 0, reserva = porCantidad(f);
   const respuestas = { ...f, t: Date.now() };
   // nombre del conjunto y pisos solo existen en Red interna (Urbanización no lleva pisos): no se guarda lo que no se ve
   if (f.zona !== "interna") respuestas.complTipo = respuestas.complValor = "";
@@ -1019,7 +1023,7 @@ function guardarPredio() {
   Object.assign(respuestas, {
     direccion: esPredioHHPP(f) ? dirBloque(f) : "", direcciones: esPredioHHPP(f) ? direccionesDe(f) : [],
     interiores: esPredioHHPP(f) ? textoInteriores(f) : "", efectivos: reserva ? 0 : total, reserva: reserva ? total : 0,
-    redInterna: esPredioHHPP(f) ? (reserva ? "Sí" : "No") : "", permisos: esPredioHHPP(f) ? (reserva ? "Sí" : "No") : "",
+    redInterna: esPredioHHPP(f) ? (f.zona === "interna" ? "Sí" : "No") : "", permisos: esPredioHHPP(f) ? (reserva ? "Sí" : "No") : "",
     obsFinal: observacionesDe(f),
     revisar: esPredioHHPP(f) && ladosDistintos(f) ? (f.ladosOk === "Sí" ? "Lados distintos confirmados en campo" : "Dirección por revisar: lados distintos") : "",
     lineas: !reserva && total > 1 ? unidades(f).map((u) => unirDir(f, placaCompleta(f, u.i), u.interior) || u.interior || u.tipo) : [],
@@ -1040,7 +1044,7 @@ function resumenPredio(p) {
   if (esPredioHHPP(r)) filas.push(["Conjunto", r.conjunto || "No lleva"]);
   if (r.parque) filas.push(["Parque", r.parque]);
   const direcciones = !esPredioHHPP(r) ? "" : '<div class="bloque">' + (r.placas?.length && r.dirPlaca
-    ? r.placas.map((pl, i) => `<div style="margin:6px 0"><b>${i + 1}. ${escHtml(unirDir(r, placaCompleta(r, i)))}</b><br>${escHtml(textoPlaca(pl, r.zona) || "—")}</div>`).join("")
+    ? r.placas.map((pl, i) => `<div style="margin:6px 0"><b>${i + 1}. ${escHtml(unirDir(r, placaCompleta(r, i)))}</b><br>${escHtml(textoPlaca(pl, porCantidad(r)) || "—")}</div>`).join("")
     : escHtml(`${r.direccion || "—"} · ${r.interiores || ""}`)) + "</div>";
   const resto = [];
   if (esPredioHHPP(r)) resto.push(["Casas", r.casas || 0], ["Apartamentos", r.aptos || 0], ["Locales", r.locales || 0], ["HHPP efectivos", r.efectivos || 0], ["HHPP en reserva", r.reserva || 0]);
@@ -1298,24 +1302,29 @@ function ordenarPlacas(f) {
 // Casa no lleva números (es la puerta principal). Apartamentos y locales piden sus números.
 // En los datos queda: pl.propio ("Casa", "Local" o "Solo interiores") y pl.inter.
 const CONF = [["Casa", "Casa", "Casa"], ["IN", "Apartamentos", "Apartamento"], ["LC", "Locales", "Local"]];   // [tipo interior, título, nombre]
-function textoPlaca(pl, zona = enc?.f?.zona) {
-  if (pl.cant && zona !== "externa") return CONF.filter(([t]) => +pl.cant[t] > 0).map(([t, titulo]) => `${titulo === "Casa" ? "Casas" : titulo}: ${+pl.cant[t]}`).join(", ");
+function textoPlaca(pl, soloCantidad = enc && porCantidad(enc.f)) {
+  // lo anotado en el otro modo (con o sin permiso) no se muestra: la placa aparece sin conformación
+  if (soloCantidad ? !pl.cant : pl.propio === "Cantidades") return "";
+  if (soloCantidad) return CONF.filter(([t]) => +pl.cant[t] > 0).map(([t, titulo]) => `${titulo === "Casa" ? "Casas" : titulo}: ${+pl.cant[t]}`).join(", ");
   const partes = [];
   if (pl.propio === "Casa" || pl.propio === "Local") partes.push(pl.propio);
   interioresDe(pl).forEach((x) => partes.push(`${x.t} ${x.n}`));
   return partes.join(", ");
 }
 function abrirConformacion(pl) {
+  // con permiso en Red interna las casas también se numeran una por una
   const nums = { IN: [], LC: [] };
+  if ((enc.f.zona === "interna" && !porCantidad(enc.f)) || pl.inter.some((x) => x.t === "Casa")) nums.Casa = [];   // casas ya numeradas: se pueden ver y borrar
   pl.inter.forEach((x) => nums[x.t] && nums[x.t].push(x.n));
-  const marcas = { Casa: pl.propio === "Casa", IN: nums.IN.length > 0, LC: pl.propio === "Local" || nums.LC.length > 0 };
+  const marcas = { Casa: pl.propio === "Casa" || nums.Casa?.length > 0 || +pl.cant?.Casa > 0, IN: nums.IN.length > 0, LC: pl.propio === "Local" || nums.LC.length > 0 };
   // interiores de predios antiguos que aquí no se ofrecen (Casa, BG, OF): no se borran
   const cant = { ...(pl.cant || {}) };
-  if (enc.f.zona === "interna" && !pl.cant) {
+  if (porCantidad(enc.f) && !pl.cant) {
     const hay = { Casa: (pl.propio === "Casa" ? 1 : 0) + pl.inter.filter((x) => x.t === "Casa").length, IN: nums.IN.length, LC: (pl.propio === "Local" ? 1 : 0) + nums.LC.length };
     CONF.forEach(([t]) => { if (hay[t]) cant[t] = hay[t]; });
   }
-  if (enc.f.zona === "interna") CONF.forEach(([t]) => (marcas[t] = +cant[t] > 0));
+  if (porCantidad(enc.f)) CONF.forEach(([t]) => (marcas[t] = +cant[t] > 0));
+  else if (pl.cant) ["IN", "LC"].forEach((t) => (marcas[t] = marcas[t] || +pl.cant[t] > 0));   // venía de reserva: quedan marcados los tipos
   enc.conf = { pl, marcas, nums, cant, texto: {}, error: "", otros: pl.inter.filter((x) => !nums[x.t]) };
   enc.conf.original = huellaConf(enc.conf);
   pintarConformacion();
@@ -1338,16 +1347,16 @@ function pintarConformacion() {
     CONF.map(([t, titulo]) => `<button data-marca="${t}" class="${k.marcas[t] ? "on" : ""}">${titulo}</button>`).join("") + `</div></div>`;
   CONF.forEach(([t, titulo, nombre]) => {
     if (!k.marcas[t]) return;
-    if (f.zona === "interna") {   // solo la cantidad
+    if (porCantidad(f)) {   // solo la cantidad
       h += `<div class="campo"><label>¿Cuántos? · ${titulo === "Casa" ? "Casas" : titulo}</label><input type="number" inputmode="numeric" min="1" data-cant="${t}" value="${String(k.cant[t] || "").replace(/"/g, "&quot;")}" placeholder="Cantidad" style="font-size:18px"></div>`;
       return;
     }
-    if (t === "Casa") return;
-    h += `<div class="campo"><label>Número de interior · ${titulo} <span class="tag">uno por uno</span></label><div style="display:flex;gap:6px">` +
+    if (t === "Casa" && !k.nums.Casa) return;
+    h += `<div class="campo"><label>Número de interior · ${titulo} <span class="tag">${t === "Casa" ? "uno por uno; vacío si es una sola" : "uno por uno"}</span></label><div style="display:flex;gap:6px">` +
       `<input type="text" inputmode="numeric" data-num="${t}" value="${String(k.texto[t] || "").replace(/"/g, "&quot;")}" placeholder="Número" style="font-size:18px"><button class="sec" data-add="${t}">Agregar</button></div>` +
       (k.nums[t].length ? '<div class="opc" style="margin-top:6px">' + k.nums[t].map((n, j) => `<button data-del="${t}" data-j="${j}">${t} ${escHtml(n)} ✕</button>`).join("") + "</div>" : "") + `</div>`;
   });
-  if (f.zona === "interna") h += '<div class="nota">Primera visita: solo cuántos hay (portero, timbres…). Si está en construcción o no hay información: Locales = 1.</div>';
+  if (porCantidad(f)) h += '<div class="nota">Sin permiso: solo cuántos hay (portero, timbres…). Si está en construcción o no hay información: Locales = 1.</div>';
   h += (k.error ? `<div class="errores">${k.error}</div>` : "") + `<button class="sec on" id="confOk" style="width:100%">Aceptar</button>`;
   const alto = caja.scrollTop;
   caja.innerHTML = h;
@@ -1384,7 +1393,7 @@ function pintarConformacion() {
     pintarEncuesta();
   };
   $("confOk").onclick = () => {
-    if (f.zona === "interna") {
+    if (porCantidad(f)) {
       const marcadas = CONF.filter(([t]) => k.marcas[t]);
       if (!marcadas.length) return falla("Escoge casa, apartamentos o locales.");
       if (marcadas.some(([t]) => !/^[1-9]\d*$/.test(String(k.cant[t] || "").trim()))) return falla("Escribe cuántos hay en cada uno.");
@@ -1395,12 +1404,13 @@ function pintarConformacion() {
       cerrarConformacion();
       return pintarEncuesta();
     }
-    if (!["IN", "LC"].every((t) => !k.marcas[t] || agregar(t))) return pintarConformacion();
+    if (!["Casa", "IN", "LC"].every((t) => !k.nums[t] || !k.marcas[t] || agregar(t))) return pintarConformacion();
     const { Casa, IN, LC } = k.marcas;
     if (!Casa && !IN && !LC) return falla("Escoge casa, apartamentos o locales.");
     if (IN && !k.nums.IN.length) return falla("Escribe los números de los apartamentos.");
-    if (Casa && k.pl.propio !== "Casa" && !confirm("¿Hay una sola casa en el predio?")) return pintarConformacion();
-    let principal = Casa ? "Casa" : "Solo interiores";
+    const casas = Casa && k.nums.Casa?.length > 0;   // casas numeradas
+    if (Casa && !casas && k.pl.propio !== "Casa" && !confirm("¿Hay una sola casa en el predio?")) return pintarConformacion();
+    let principal = Casa && !casas ? "Casa" : "Solo interiores";
     if (LC && !k.nums.LC.length) {
       // un solo local sin número de interior (una tienda sola): se confirma
       if (Casa || IN || !(k.pl.propio === "Local" || confirm("¿Es un solo local, sin número de interior?"))) return falla("Escribe los números de los locales.");
@@ -1410,8 +1420,8 @@ function pintarConformacion() {
     const antes = k.pl.propio;
     if (antes === "Local" && !Casa && LC && k.nums.LC.length) {
       if (k.pl.inter.some((x) => x.t === "LC") || confirm("Antes había un local sin número. ¿Sigue existiendo además de los que escribiste?")) principal = "Local";
-    } else if ((antes === "Casa" || antes === "Local") && principal !== antes && !confirm(`Se va a quitar ${antes === "Casa" ? "la casa" : "el local"} sin número. ¿Continuar?`)) { k.marcas[antes === "Casa" ? "Casa" : "LC"] = true; return pintarConformacion(); }
-    const inter = ["IN", "LC"].flatMap((t) => (k.marcas[t] ? k.nums[t].map((n) => ({ t, n })) : []));
+    } else if ((antes === "Casa" || antes === "Local") && !(antes === "Casa" && casas) && principal !== antes && !confirm(`Se va a quitar ${antes === "Casa" ? "la casa" : "el local"} sin número. ¿Continuar?`)) { k.marcas[antes === "Casa" ? "Casa" : "LC"] = true; return pintarConformacion(); }
+    const inter = ["Casa", "IN", "LC"].flatMap((t) => (k.marcas[t] && k.nums[t] ? k.nums[t].map((n) => ({ t, n })) : []));
     cerrar(principal, inter);
   };
 }
@@ -1641,6 +1651,10 @@ function pintarEncuesta() {
     c += `<div class="sec-t">Qué predio es</div>`;
     c += opc("zona", [["externa", "Red externa"], ["interna", "Red interna"], ["ninguna", "Lote o parque"]], "", { titulo: "¿De dónde se atiende el predio?" });
     if (!f.zona) return c;
+    if (f.zona === "interna") {
+      c += opc("permiso", si, "", { titulo: "¿Tienes permiso de ingreso?" });
+      if (!f.permiso) return c;   // sin responder no se sabe si se cuenta o se censa uno por uno
+    }
     c += `<div class="campo${err("bloque")}"><label>Tipo de predio</label><select id="selBloque"><option value="">Escoge…</option>` +
       BLOQUES_ZONA[f.zona].map((b) => `<option value="${b}"${f.bloque === b ? " selected" : ""}>${enPantalla(b.replace("Predio_", ""))}</option>`).join("") + `</select>${msg("bloque")}</div>`;
     if (!f.bloque) return c;
@@ -1676,10 +1690,10 @@ function pintarEncuesta() {
       c += opc("construccion", si, "", { titulo: "¿Inmueble en construcción?" });
     }
     c += msg("locales");
-    c += `<div class="bloque" id="resumenHHPP">${resumenHHPP(f)}</div><div class="nota">${f.zona === "interna" ? "Los HHPP quedan en reserva. Las cantidades las calcula la app con las placas e interiores; no se escriben." : "Las cantidades las calcula la app con las placas e interiores; no se escriben."}</div>`;
+    c += `<div class="bloque" id="resumenHHPP">${resumenHHPP(f)}</div><div class="nota">${porCantidad(f) ? "Los HHPP quedan en reserva: solo anotas cuántos hay." : "Las cantidades las calcula la app con las placas e interiores; no se escriben."}</div>`;
 
     // 6. Contacto del permiso (Red interna) y observaciones
-    if (f.zona === "interna") {
+    if (porCantidad(f)) {
       c += `<div class="sec-t">Contacto para el permiso (va en OBSERVACIONES)</div>`;
       c += opc("sinContacto", [["Sí", "Sin información de contacto"]], "", { titulo: "Si no conseguiste contacto" });
       if (f.sinContacto !== "Sí") {
