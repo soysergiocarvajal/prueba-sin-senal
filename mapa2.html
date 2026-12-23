@@ -174,7 +174,7 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 44</div>
+    <div class="nota">Prototipo 45</div>
   </div>
 </div>
 
@@ -297,7 +297,7 @@ datos.lineas.forEach((l, i) => { l.id = l.id || "L" + (l.t || 0) + "-" + i; });
 // ID-ESURVEY (provisional: consecutivo de este celular). Lo ya sembrado sin ID lo recibe aquí.
 // Repara IDs dañados («IDNaN») y un contador que no sea número: el contador sigue del ID más alto que exista
 const esIdBueno = (x) => /^ID\d+$/.test(String(x.esid || ""));
-const idMayor = Math.max(0, ...[...datos.elementos, ...datos.predios].filter(esIdBueno).map((x) => +x.esid.slice(2)));
+const idMayor = Math.max(0, ...[...datos.elementos, ...datos.predios, ...datos.lineas].filter(esIdBueno).map((x) => +x.esid.slice(2)));
 datos.contadorId = Number.isFinite(+datos.contadorId) ? Math.max(+datos.contadorId, idMayor) : idMayor;
 [...datos.elementos, ...datos.predios].forEach((x) => { if (!esIdBueno(x)) x.esid = ""; });
 [...datos.elementos, ...datos.predios].filter((x) => !x.esid).sort((a, b) => (a.t || 0) - (b.t || 0)).forEach((x) => { x.esid = "ID" + ++datos.contadorId; });
@@ -486,7 +486,23 @@ function centroide(vs) {
     return (a.y > y) !== (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x ? !d : d; }, false);
   return dentro ? q : prom;
 }
+// Toda línea lleva el ID-ESURVEY de la app. NÚMERO_DE_ELEMENTO solo los tramos que son bloque de AutoCAD
+// (aéreos, canalizados, canastillas, tubería), numerados por familia; las acometidas son solo una línea.
+const familia = (l) => claseLinea(l).replace(/_p$/, "");
+function numerarTramos() {
+  if (movimiento || contorno) return;
+  let cambio = false;
+  datos.lineas.forEach((l) => {
+    if (l.eliminado) return;
+    if (!l.esid) { l.esid = nuevoId(); cambio = true; }
+    if (l.numero || !CON_DATOS.includes(claseLinea(l))) return;
+    l.numero = siguienteNumero(datos.lineas.filter((x) => x.numero && familia(x) === familia(l)));
+    cambio = true;
+  });
+  if (cambio) guardar();
+}
 function redibujar(marcados = []) {
+  numerarTramos();
   pintados.forEach((o) => o.setMap(null));
   pintados = [];
   const tocable = !modo || !!TIPOS[modo];
@@ -654,7 +670,7 @@ function fichaLinea(l) {
   redibujar([l.id]);
   const [a, b] = [l.puntos[0], l.puntos[l.puntos.length - 1]].map((p) => (p.el ? nombre(elemento(p.el)) : p.pr ? "Pr" + predio(p.pr).numero : "punto libre"));
   fichaCon(`Tramo ${a} – ${b} · ${longitudDe(l)} m`,
-    `<div class="nota">${clases}</div>` + (CON_DATOS.includes(claseLinea(l)) || esAcometida(...extremosDe(l)) ? resumenTramo(l) : `<select id="fTipo">${opcionesLinea()}</select>`),
+    `<div class="nota">${clases}</div>` + (l.esid ? `<div class="nota"><b>ID-ESURVEY: ${numeroId(l)}</b> ${l.numero ? ` · Número de elemento ${l.numero}` : ""}</div>` : "") + (CON_DATOS.includes(claseLinea(l)) || esAcometida(...extremosDe(l)) ? resumenTramo(l) : `<select id="fTipo">${opcionesLinea()}</select>`),
     () => { cambiar(() => { const q = datos.lineas.find((x) => x.id === l.id); q.eliminado = true; tocar(q, "eliminó"); }); avisar("Línea eliminada. Con ↶ la recuperas."); });
   if ($("fDatos")) $("fDatos").onclick = () => abrirTramo([l.id], 0);
   if (!$("fTipo")) return;
@@ -782,6 +798,8 @@ const SIGLA_COMPL = { "Agrupación": "AG", "Bloque": "BL", "Entrada": "EN", "Eta
 // Lo que el técnico puede escoger en Red externa: solo apartamento, local o casa (BG y OF siguen existiendo en el modelo, pero no se ofrecen)
 const TIPOS_INTERIOR = [["IN", "Apartamento"], ["LC", "Local"], ["Casa", "Casa"]];
 const ORDEN_INTERIOR = ["LC", "BG", "OF", "IN", "Casa"];
+// modelo 5.2.5: en Predio_Edificio los apartamentos se escriben «AP», nunca «IN» (por dentro se siguen guardando como «IN»)
+const sigla = (t, bloque) => (t === "IN" && bloque === "Predio_Edificio" ? "AP" : t);
 
 const puntoDe = (id) => { const p = predio(id); return p ? { ...p.centro, id } : elemento(id); };
 const placaVacia = () => ({ n: "", propio: "", inter: [], tipoNuevo: "IN", numNuevo: "" });
@@ -815,7 +833,7 @@ function unidades(f) {
   const lista = [];
   f.placas.forEach((pl, i) => {
     if (pl.propio === "Casa" || pl.propio === "Local") lista.push({ i, tipo: pl.propio, interior: "" });
-    interioresDe(pl).forEach((x) => lista.push({ i, tipo: x.t === "IN" ? "Apto" : x.t === "Casa" ? "Casa" : "Local", interior: `${x.t} ${x.n}` }));
+    interioresDe(pl).forEach((x) => lista.push({ i, tipo: x.t === "IN" ? "Apto" : x.t === "Casa" ? "Casa" : "Local", interior: `${sigla(x.t, f.bloque)} ${x.n}` }));
   });
   return lista;
 }
@@ -836,7 +854,7 @@ function textoInteriores(f) {
     return ORDEN_INTERIOR.map((t) => {
       const nums = interioresDe(pl).filter((x) => x.t === t).map((x) => x.n);
       if (!nums.length) return "";
-      return delante + (t === "BG" || t === "Casa" ? nums.map((n) => `${t} ${n}`).join(`/`) : `${t} ${nums.join("/")}`);
+      return delante + (t === "BG" || t === "Casa" ? nums.map((n) => `${t} ${n}`).join(`/`) : `${sigla(t, f.bloque)} ${nums.join("/")}`);
     }).filter(Boolean).join(", ");
   }).filter(Boolean).join(", ");
 }
@@ -876,6 +894,8 @@ function textoContacto(f) {
 }
 const observacionesDe = (f) => [textoContacto(f), f.observaciones.trim()].filter(Boolean).join(". ");
 
+// «AP 101» e «IN 101» son el mismo apartamento: se comparan igual (regla de oro 2)
+const mismaDir = (d) => d.replace(/ AP (?=\S+$)/, " IN ");
 function validarPredio(f, id) {
   const mal = {};
   if (!f.zona) mal.zona = "Falta responder.";
@@ -907,9 +927,9 @@ function validarPredio(f, id) {
   if (new Set(nums).size < nums.length) mal.placas = "Hay dos placas con el mismo número.";
   // regla de oro 2: no se repite una dirección dentro de la OT
   const otras = new Map();
-  vivos(datos.predios).filter((x) => x.id !== id).forEach((x) => (x.encuesta?.direcciones || []).forEach((d) => otras.set(d, x)));
-  const rep = direccionesDe(f).find((d) => otras.has(d));
-  if (rep) mal.repetida = `La dirección ${rep} ya está en el predio Pr${otras.get(rep).numero} (ID ${numeroId(otras.get(rep))}).`;
+  vivos(datos.predios).filter((x) => x.id !== id).forEach((x) => (x.encuesta?.direcciones || []).forEach((d) => otras.set(mismaDir(d), x)));
+  const rep = direccionesDe(f).find((d) => otras.has(mismaDir(d)));
+  if (rep) mal.repetida = `La dirección ${rep} ya está en el predio Pr${otras.get(mismaDir(rep)).numero} (ID ${numeroId(otras.get(mismaDir(rep)))}).`;
   if (observacionesDe(f).length > 256) mal.observaciones = "OBSERVACIONES no cabe en AutoCAD (más de 256 caracteres): acórtala.";
   return mal;
 }
@@ -1044,7 +1064,7 @@ function resumenPredio(p) {
   if (esPredioHHPP(r)) filas.push(["Conjunto", r.conjunto || "No lleva"]);
   if (r.parque) filas.push(["Parque", r.parque]);
   const direcciones = !esPredioHHPP(r) ? "" : '<div class="bloque">' + (r.placas?.length && r.dirPlaca
-    ? r.placas.map((pl, i) => `<div style="margin:6px 0"><b>${i + 1}. ${escHtml(unirDir(r, placaCompleta(r, i)))}</b><br>${escHtml(textoPlaca(pl, porCantidad(r)) || "—")}</div>`).join("")
+    ? r.placas.map((pl, i) => `<div style="margin:6px 0"><b>${i + 1}. ${escHtml(unirDir(r, placaCompleta(r, i)))}</b><br>${escHtml(textoPlaca(pl, porCantidad(r), r.bloque) || "—")}</div>`).join("")
     : escHtml(`${r.direccion || "—"} · ${r.interiores || ""}`)) + "</div>";
   const resto = [];
   if (esPredioHHPP(r)) resto.push(["Casas", r.casas || 0], ["Apartamentos", r.aptos || 0], ["Locales", r.locales || 0], ["HHPP efectivos", r.efectivos || 0], ["HHPP en reserva", r.reserva || 0]);
@@ -1302,13 +1322,13 @@ function ordenarPlacas(f) {
 // Casa no lleva números (es la puerta principal). Apartamentos y locales piden sus números.
 // En los datos queda: pl.propio ("Casa", "Local" o "Solo interiores") y pl.inter.
 const CONF = [["Casa", "Casa", "Casa"], ["IN", "Apartamentos", "Apartamento"], ["LC", "Locales", "Local"]];   // [tipo interior, título, nombre]
-function textoPlaca(pl, soloCantidad = enc && porCantidad(enc.f)) {
+function textoPlaca(pl, soloCantidad = enc && porCantidad(enc.f), bloque = enc?.f?.bloque) {
   // lo anotado en el otro modo (con o sin permiso) no se muestra: la placa aparece sin conformación
   if (soloCantidad ? !pl.cant : pl.propio === "Cantidades") return "";
   if (soloCantidad) return CONF.filter(([t]) => +pl.cant[t] > 0).map(([t, titulo]) => `${titulo === "Casa" ? "Casas" : titulo}: ${+pl.cant[t]}`).join(", ");
   const partes = [];
   if (pl.propio === "Casa" || pl.propio === "Local") partes.push(pl.propio);
-  interioresDe(pl).forEach((x) => partes.push(`${x.t} ${x.n}`));
+  interioresDe(pl).forEach((x) => partes.push(`${sigla(x.t, bloque)} ${x.n}`));
   return partes.join(", ");
 }
 function abrirConformacion(pl) {
@@ -1354,7 +1374,7 @@ function pintarConformacion() {
     if (t === "Casa" && !k.nums.Casa) return;
     h += `<div class="campo"><label>Número de interior · ${titulo} <span class="tag">${t === "Casa" ? "uno por uno; vacío si es una sola" : "uno por uno"}</span></label><div style="display:flex;gap:6px">` +
       `<input type="text" inputmode="numeric" data-num="${t}" value="${String(k.texto[t] || "").replace(/"/g, "&quot;")}" placeholder="Número" style="font-size:18px"><button class="sec" data-add="${t}">Agregar</button></div>` +
-      (k.nums[t].length ? '<div class="opc" style="margin-top:6px">' + k.nums[t].map((n, j) => `<button data-del="${t}" data-j="${j}">${t} ${escHtml(n)} ✕</button>`).join("") + "</div>" : "") + `</div>`;
+      (k.nums[t].length ? '<div class="opc" style="margin-top:6px">' + k.nums[t].map((n, j) => `<button data-del="${t}" data-j="${j}">${sigla(t, f.bloque)} ${escHtml(n)} ✕</button>`).join("") + "</div>" : "") + `</div>`;
   });
   if (porCantidad(f)) h += '<div class="nota">Sin permiso: solo cuántos hay (portero, timbres…). Si está en construcción o no hay información: Locales = 1.</div>';
   h += (k.error ? `<div class="errores">${k.error}</div>` : "") + `<button class="sec on" id="confOk" style="width:100%">Aceptar</button>`;
@@ -1544,7 +1564,7 @@ function precargar(f) {
 function nuevaEncuesta() {
   return { obra: "", estructura: "", trf: "No", material: "", altura: "", carga: "", pacvi: "", pacviCodigo: "", propietario: "", propietarioOtro: "",
     estado: "", alumbrado: "", tipoPoste: "", maniobra: "No", trfCodigo: "", trfCodigoValor: "", ocupacion: "", continuidad: "", finRed: "",
-    cruceta: "", crucetaTipo: "", bajante: "", activos: "", pasivos: "", empalmes: "", reservas: "", direccion: "", dirTipo: "", dirNumero: "", dirCuad: "", dirCruce: "", dirPlaca: "", observaciones: "",
+    cruceta: "", crucetaTipo: "", bajante: "", bajanteTipo: "", bajExNum: "", bajExDiam: "", bajExOcup: "", bajPrNum: "", bajPrDiam: "", activos: "", pasivos: "", empalmes: "", reservas: "", direccion: "", dirTipo: "", dirNumero: "", dirCuad: "", dirCruce: "", dirPlaca: "", observaciones: "",
     cam: "", cruceVia: "", dimensiones: "", soldada: "", apertura: "" };
 }
 
@@ -1569,6 +1589,11 @@ function validarPoste(f) {
   pide("ocupacion");
   pide("continuidad"); pide("finRed"); pide("cruceta"); if (f.cruceta === "Sí") pide("crucetaTipo");
   pide("bajante");
+  if (f.bajante === "Sí") {
+    pide("bajanteTipo");
+    if (["existente", "ambos"].includes(f.bajanteTipo)) ["bajExNum", "bajExDiam", "bajExOcup"].forEach((k) => pide(k));
+    if (["proyectado", "ambos"].includes(f.bajanteTipo)) ["bajPrNum", "bajPrDiam"].forEach((k) => pide(k));
+  }
   ["activos", "pasivos", "empalmes", "reservas"].forEach((k) => pide(k));
   return mal;
 }
@@ -1761,6 +1786,13 @@ function pintarEncuesta() {
     h += opc("cruceta", si, "", { titulo: "CRUCETA" });
     if (f.cruceta === "Sí") h += opc("crucetaTipo", [["existente", "Solo existente"], ["proyectada", "Solo proyectada"], ["ambas", "Existente y proyectada"]], "", { titulo: "¿Qué cruceta?" });
     h += opc("bajante", si, "", { titulo: "TUBO_BAJANTE" });
+    if (f.bajante === "Sí") {
+      h += opc("bajanteTipo", [["existente", "Solo existente"], ["proyectado", "Solo proyectado"], ["ambos", "Existente y proyectado"]], "", { titulo: "¿Qué bajante?" });
+      if (["existente", "ambos"].includes(f.bajanteTipo)) h += campo("bajExNum", "Bajante existente · NÚMERO_DE_BAJANTES", "número", "number") +
+        campo("bajExDiam", "Bajante existente · DIÁMETRO", "en pulgadas", "number") + campo("bajExOcup", "Bajante existente · PORCENTAJE_DE_OCUPACIÓN", "número", "number");
+      if (["proyectado", "ambos"].includes(f.bajanteTipo)) h += campo("bajPrNum", "Bajante proyectado · NÚMERO_DE_BAJANTES", "número", "number") +
+        campo("bajPrDiam", "Bajante proyectado · DIÁMETRO", "en pulgadas; ocupación 0", "number");
+    }
     h += campo("activos", "ELEMENTOS_ACTIVOS", "número", "number") + campo("pasivos", "ELEMENTOS_PASIVOS", "número", "number") +
       campo("empalmes", "NÚMERO_DE_EMPALMES", "número", "number") + campo("reservas", "RESERVAS", "número", "number");
   }
@@ -1861,6 +1893,26 @@ function dictar() {
   nota("Escuchando… habla y toca de nuevo para parar.");
 }
 
+// Cruceta y tubo bajante son bloques propios del DXF: cada uno recibe su ID-ESURVEY (el bajante, también su número).
+// Se guardan en encuesta.accesorios; lo que ya tenía ID lo conserva.
+function numerarAccesorios(r) {
+  const antes = r.accesorios || {}, quiere = {};
+  if (r.cruceta === "Sí") { quiere.crucetaEx = ["existente", "ambas"].includes(r.crucetaTipo); quiere.crucetaPr = ["proyectada", "ambas"].includes(r.crucetaTipo); }
+  if (r.bajante === "Sí") { quiere.bajanteEx = ["existente", "ambos"].includes(r.bajanteTipo); quiere.bajantePr = ["proyectado", "ambos"].includes(r.bajanteTipo); }
+  r.accesorios = {};
+  Object.keys(quiere).filter((k) => quiere[k]).forEach((k) => {
+    const a = antes[k] || { esid: nuevoId() };
+    if (k.startsWith("bajante") && !a.numero) a.numero = siguienteNumero(datos.elementos.flatMap((e) => Object.values(e.encuesta?.accesorios || {})).concat(Object.values(r.accesorios)).filter((x) => x.numero));
+    r.accesorios[k] = a;
+  });
+}
+// Lo que se ve en la ficha del poste, con la etiqueta del bajante (modelo 4.2.9)
+function textoAccesorios(r) {
+  const nombres = { crucetaEx: "Cruceta", crucetaPr: "Cruceta proyectada", bajanteEx: "Tubo bajante", bajantePr: "Bajante proyectado" };
+  return Object.entries(r.accesorios || {}).map(([k, a]) => [nombres[k], `ID ${numeroId(a)}` +
+    (k === "bajanteEx" ? ` · ${r.bajExNum}(${r.bajExDiam}")${r.bajExOcup}%` : k === "bajantePr" ? ` · &lt;${r.bajPrNum}(${r.bajPrDiam}")&gt;` : "")]);
+}
+
 function guardarEncuesta() {
   if (escucha) escucha.stop();
   const kind = enc.kind;
@@ -1889,13 +1941,14 @@ function guardarEncuesta() {
   enc = null;
   if (nuevo) {
     // el poste y su encuesta cuentan como una sola acción: un ↶ quita las dos
+    if (kind === "poste") numerarAccesorios(respuestas);
     elemento(id).encuesta = respuestas;
     tocar(elemento(id), "censó");
     guardar();
     redibujar();
     return avisar(kind === "camara" ? "Cámara y encuesta guardadas. Siembra la siguiente." : "Poste y encuesta guardados. Siembra el siguiente.");
   }
-  cambiar(() => { elemento(id).encuesta = respuestas; tocar(elemento(id), "editó la encuesta"); });
+  cambiar(() => { if (kind === "poste") numerarAccesorios(respuestas); elemento(id).encuesta = respuestas; tocar(elemento(id), "editó la encuesta"); });
   avisar("Encuesta guardada.");
 }
 
@@ -1929,7 +1982,7 @@ function resumenEncuesta(e) {
   if (r.obra === "proyectado") return `<div class="resumen"><div><span>Bloque</span><b>${r.bloque}</b></div><div><span>Propietario</span><b>${r.propietario === "OTRO" ? "OTRO: " + r.propietarioOtro : r.propietario}</b></div><div><span>Dirección</span><b>${r.direccion || "—"}</b></div></div><button id="fEncuesta">Editar encuesta</button>`;
   const filas = [["Bloque", r.bloque], ["Propietario", r.propietario === "OTRO" ? "OTRO: " + r.propietarioOtro : r.propietario], ["Altura / carga", `${r.altura} m / ${r.carga} kgf`],
     ["PACVI", r.pacvi === "Código" ? r.pacviCodigo : "NV"], ["Estado", r.estado || "—"], ["Tipo", r.tipoPoste], ["Ocupación", r.ocupacion + " %"],
-    ["Dirección", r.direccion || "—"], ["Cruceta", r.cruceta === "Sí" ? r.crucetaTipo : "No"], ["Tubo bajante", r.bajante]];
+    ["Dirección", r.direccion || "—"], ["Cruceta", r.cruceta === "Sí" ? r.crucetaTipo : "No"], ["Tubo bajante", r.bajante]].concat(textoAccesorios(r));
   return `<div class="resumen">${filas.map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join("")}</div><button id="fEncuesta">Editar encuesta</button>`;
 }
 
@@ -2115,6 +2168,9 @@ function editarContorno(id) {
   cerrarFicha();
   seguir(false);
   contorno = { id, antes: JSON.stringify(datos), volverA, seguia };
+  // líneas amarradas a una esquina (no al punto del frente): deben moverse con ella
+  contorno.amarres = datos.lineas.flatMap((l) => l.puntos.filter((v) => v.pr === id && metros(v, x.centro) >= 0.05)
+    .map((v) => ({ l, v, esquina: x.vertices.find((q) => metros(v, q) < 0.05) }))).filter((a) => a.esquina);
   modo = "contorno";
   redibujar();
   pintarBarra();
@@ -2133,7 +2189,10 @@ function insertarVertice(id, i, pos) {   // agrega un vértice entre el i y el s
 }
 function moverVertice(id, i, pos) {
   const x = predio(id);
-  x.vertices[i] = pos;
+  const esquina = Object.assign(x.vertices[i], pos);   // es la misma esquina en otro sitio
+  const amarres = (contorno?.amarres || []).filter((a) => a.esquina === esquina);
+  amarres.forEach((a) => { a.v.lat = pos.lat; a.v.lng = pos.lng; a.movido = true; });
+  if (amarres.length) pintarLineas();
   if (x.frente < 0) x.centro = centroide(x.vertices);
   else if (i === x.frente || i === (x.frente + 1) % x.vertices.length) {   // el punto del frente queda en la mitad del lado
     const a = x.vertices[x.frente], b = x.vertices[(x.frente + 1) % x.vertices.length];
@@ -2147,6 +2206,7 @@ function guardarContorno() {
   const corrido = x.vertices.length !== orig.vertices.length ? 999 : Math.max(...x.vertices.map((v, i) => metros(v, orig.vertices[i])));   // 999 = se agregaron vértices
   if (corrido > 0.05) {
     tocar(x, "corrigió el contorno");
+    contorno.amarres.filter((a) => a.movido && !a.l.eliminado).forEach((a) => { if (a.l.encuesta) a.l.encuesta.longitud = ""; tocar(a.l, "se movió un extremo"); });
     datos.lineas.forEach((l) => { if (l.puntos.some((v) => v.pr === id && metros(v, orig.centro) < 0.05)) tocar(l, "se movió un extremo"); });
     datos.lineas.forEach((l) => {
       let toca = false;
@@ -2518,7 +2578,8 @@ function buscar() {
   }
   // ID-ESURVEY: «ID5» o solo «5». Es único, así que lleva a un solo punto.
   const m = q.replace(/\s+/g, "").match(/^(?:id)?(\d+)$/i);
-  const cosa = m && [...vivos(datos.elementos).map((e) => ({ id: e.id, esid: e.esid, p: e })), ...vivos(datos.predios).map((x) => ({ id: x.id, esid: x.esid, p: x.centro }))]
+  const cosa = m && [...vivos(datos.elementos).map((e) => ({ id: e.id, esid: e.esid, p: e })), ...vivos(datos.predios).map((x) => ({ id: x.id, esid: x.esid, p: x.centro })),
+    ...vivos(datos.lineas).filter((l) => l.esid).map((l) => ({ id: l.id, esid: l.esid, p: { lat: (l.puntos[0].lat + l.puntos[l.puntos.length - 1].lat) / 2, lng: (l.puntos[0].lng + l.puntos[l.puntos.length - 1].lng) / 2 } }))]
     .find((c) => c.esid === "ID" + m[1]);
   if (!cosa) {
     const ids = [...vivos(datos.elementos), ...vivos(datos.predios)].map(numeroId).slice(-6);
@@ -2560,6 +2621,9 @@ function opcionesLinea() {
 }
 
 cuadrarTramos();
+numerarTramos();
+// postes guardados antes con cruceta o bajante: reciben su ID al abrir
+vivos(datos.elementos).forEach((e) => { if (e.tipo === "poste" && e.encuesta && e.encuesta.obra !== "proyectado") numerarAccesorios(e.encuesta); });
 guardar();
 
 function iniciarMapa() {
