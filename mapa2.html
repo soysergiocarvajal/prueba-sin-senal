@@ -175,7 +175,7 @@
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
     <div class="nota">Calles y ubicación: © colaboradores de <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></div>
-    <div class="nota">Prototipo 46</div>
+    <div class="nota">Prototipo 47</div>
   </div>
 </div>
 
@@ -1609,10 +1609,18 @@ function heredar(e, f) {
   if (e.tipo === "poste") f.tipoPoste = "Mixto";
   if (f.obra === "proyectado") (e.tipo === "camara" ? precargarCamara : precargar)(f);
 }
-// Los tres últimos propietarios usados, para escogerlos con un toque
-function ultimosPropietarios() {
-  const lista = vivos(datos.elementos).filter((x) => x.encuesta?.propietario && x.encuesta.propietario !== "OTRO").sort((a, b) => (b.encuesta.t || 0) - (a.encuesta.t || 0));
-  return [...new Set(lista.map((x) => x.encuesta.propietario))].slice(0, 3);
+// MATERIAL_DEL_POSTE se escoge de una lista. El bloque de AutoCAD sale del material, así que en los postes sencillos
+// cambiar el material cambia también el tipo de poste. En PH y PT_AP solo cambia el dato: el bloque es el mismo.
+const MATERIALES = { concreto: "Concreto", madera: "Madera", metalico: "Metálico", fibra: "Fibra de vidrio" };
+function escogerMaterial(f, material) {
+  const tipo = Object.keys(MATERIALES).find((k) => MATERIALES[k] === material);
+  if (!tipo || !MATERIALES[f.estructura]) { f.material = material; return; }
+  const { alumbrado, maniobra } = f, altura = f.altura || "10", carga = f.carga || "510";
+  const vale = tipo === "concreto" && (CARGAS[altura] || []).includes(+carga);
+  Object.assign(f, { estructura: tipo, estructuraSel: tipo === "concreto" ? (vale ? `concreto|${altura}|${carga}` : "concreto|10|510") : tipo,
+    preAltura: vale ? altura : "10", preCarga: vale ? carga : "510" });
+  precargar(f);
+  Object.assign(f, { alumbrado, maniobra });   // lo que ya respondió el técnico no se pierde
 }
 
 function validarPoste(f) {
@@ -1682,11 +1690,11 @@ function pintarEncuesta() {
   if (Object.keys(mal).length) h += `<div class="errores"><b>Falta o hay que corregir: ${Object.keys(mal).length}.</b> Está marcado en rojo.</div>`;
   const htmlPropietario = () => { let h = "";
   h += `<div class="sec-t">Propietario</div>`;
-  h += `<div class="campo${err("propietario")}"><label>PROPIETARIO <span class="tag">escribe y la lista se cierra</span></label>` +
-    (ultimosPropietarios().length ? `<div class="nota">Últimos usados:</div><div class="opc" style="margin-bottom:6px">${ultimosPropietarios().map((n) => `<button data-prop="${n}" class="${f.propietario === n ? "on" : ""}">${n}</button>`).join("")}</div>` : "") +
-    `<input type="text" id="busca" placeholder="${f.propietario || "Buscar…"}" value="${enc.buscar.replace(/"/g, "&quot;")}">` +
-    (f.propietario ? `<div class="nota">Escogido: <b>${f.propietario}</b></div>` : "") +
-    `<div class="lista-prop">${filtro ? coincide.map(([n, w]) => `<button data-prop="${n}">${n}${w ? ` <span class="tag">${w}</span>` : ""}</button>`).join("") : ""}</div>${msg("propietario")}</div>`;
+  // una sola casilla: muestra el propietario escogido (o heredado) y ahí mismo se busca otro
+  h += `<div class="campo${err("propietario")}"><label>PROPIETARIO <span class="tag">toca la casilla y escribe para cambiarlo</span></label>` +
+    `<input type="text" id="busca" autocomplete="off" placeholder="Buscar…" value="${escHtml(enc.buscar || f.propietario)}">` +
+    `<div class="lista-prop">${filtro ? (coincide.length ? coincide : [["OTRO", "no está en la lista"]]).map(([n, w]) => `<button data-prop="${n}">${n}${w ? ` <span class="tag">${w}</span>` : ""}</button>`).join("") : ""}</div>` +
+    `${mal.propietario ? '<div class="nota" style="color:#b71c1c">Escoge el propietario de la lista.</div>' : ""}</div>`;
   if (f.propietario === "OTRO") h += campo("propietarioOtro", "Nombre del propietario", "");
 
   return h; };
@@ -1820,7 +1828,10 @@ function pintarEncuesta() {
   h += htmlPropietario();
   if (!proy) {
     const seEscribe = f.estructura === "concreto" && f.trf !== "Sí";
-    h += campo("material", "MATERIAL_DEL_POSTE", "precargado", "text", true);
+    const mats = Object.values(MATERIALES);
+    if (f.material && !mats.includes(f.material)) mats.push(f.material);   // encuestas viejas con el material escrito a mano
+    h += `<div class="campo${err("material")}"><label>MATERIAL_DEL_POSTE <span class="tag">precargado</span></label><select id="selMaterial"><option value="">Escoge…</option>` +
+      mats.map((m) => `<option value="${escHtml(m)}"${f.material === m ? " selected" : ""}>${escHtml(m)}</option>`).join("") + `</select>${msg("material")}</div>`;
     h += opc("estado", [["Bueno"], ["Malo"]], "", { titulo: "ESTADO" }) + (f.estado === "Malo" ? '<div class="nota">Con «Malo» la app insertará una nota de estado en el dibujo.</div>' : "");
     h += campo("altura", "ALTURA_(M)", seEscribe ? "se escribe: define el bloque" : "precargado", "number", true);
     h += campo("carga", "CARGA_(KGF)", seEscribe ? "510, 750, 1050 o 1350" : "precargado", "number", true);
@@ -1914,9 +1925,20 @@ function pintarEncuesta() {
     precargar(f);
     pintarEncuesta();
   };
+  const selMat = $("selMaterial");
+  if (selMat) selMat.onchange = () => { escogerMaterial(f, selMat.value); ["material", "altura", "carga", "estructura"].forEach((k) => delete mal[k]); pintarEncuesta(); };
   const busca = $("busca");
   if (busca) {
-    busca.oninput = () => { enc.buscar = busca.value; pintarEncuesta(); const b = $("busca"); b.focus(); b.setSelectionRange(b.value.length, b.value.length); };
+    // al tocar la casilla se vacía para escribir (el escogido queda en gris); si no se escribe nada, vuelve a salir.
+    // Al escribir se suelta el anterior: así nunca se ve un propietario y se guarda otro.
+    busca.onfocus = () => { if (!enc.buscar && f.propietario) { busca.placeholder = f.propietario; busca.value = ""; } };
+    busca.onblur = () => { if (enc?.f !== f || enc.buscar) return; f.propietario = f.propietario || enc.propAntes || ""; busca.value = f.propietario; };
+    busca.oninput = () => {
+      if (f.propietario) enc.propAntes = f.propietario;   // si borra todo lo escrito, al salir de la casilla vuelve este
+      enc.buscar = busca.value;
+      f.propietario = PROPIETARIOS.find(([n]) => normal(n) === normal(busca.value.trim()))?.[0] || "";
+      if (f.propietario) delete mal.propietario;
+      pintarEncuesta(); const b = $("busca"); b.focus(); b.setSelectionRange(b.value.length, b.value.length); };
     cuerpo.querySelectorAll("[data-prop]").forEach((b) => (b.onclick = () => { f.propietario = b.dataset.prop; enc.buscar = ""; delete mal.propietario; pintarEncuesta(); }));
   }
 }
