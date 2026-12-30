@@ -175,7 +175,7 @@
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
     <div class="nota">Calles y ubicación: © colaboradores de <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></div>
-    <div class="nota">Prototipo 48</div>
+    <div class="nota">Prototipo 48.1</div>
   </div>
 </div>
 
@@ -1671,6 +1671,7 @@ function abrirEncuesta(e, nuevo) {
   if (!e.encuesta) heredar(e0, g);
   // encuestas de antes del 47.1: traían «¿Con transformador?» aparte. Si no coincide con maniobra, se vuelve a preguntar maniobra
   if (g.trf !== undefined) { if (e.tipo === "poste" && g.obra === "existente" && g.trf !== g.maniobra) g.maniobra = ""; delete g.trf; }
+  if (g.estructura === "alumbrado" && g.obra !== "proyectado") g.maniobra = "No";
   if (!g.estructuraSel && g.estructura) g.estructuraSel = g.estructura === "concreto" && g.altura && g.carga ? `concreto|${g.altura}|${g.carga}` : g.estructura;
   if (g.estructura === "concreto") { g.preAltura = g.preAltura || g.altura; g.preCarga = g.preCarga || g.carga; }
   cerrarFicha();
@@ -1867,7 +1868,8 @@ function pintarEncuesta() {
     h += campo("carga", "CARGA_(KGF)", seEscribe ? "510, 750, 1050 o 1350" : "precargado", "number", true);
     h += opc("alumbrado", si, "precargado Sí en alumbrado", { titulo: "ALUMBRADO_PÚBLICO" });
     h += opc("tipoPoste", [["Eléctrico"], ["Mixto"], ["Telemático"]], "", { titulo: "TIPO_DE_POSTE" });
-    h += opc("maniobra", si, f.estructura === "alumbrado" ? "precargado" : "equipos de media o alta tensión · define el bloque", { titulo: "POSTE_CON_MANIOBRA" });
+    // un poste de alumbrado público nunca es de maniobra: la app pone «No» y no lo pregunta (Sergio, 29 de diciembre de 2026)
+    h += f.estructura === "alumbrado" ? auto("POSTE_CON_MANIOBRA", "No") : opc("maniobra", si, "equipos de media o alta tensión · define el bloque", { titulo: "POSTE_CON_MANIOBRA" });
     if (f.maniobra === "Sí") h += codigoONV("trfCodigo", "trfCodigoValor", "CÓDIGO_TRANSFORMADOR");
     h += campo("ocupacion", "PORCENTAJE_DE_OCUPACIÓN", "número", "number");
     h += opc("continuidad", si, "", { titulo: "CONTINUIDAD_ELÉCTRICA" });
@@ -2737,6 +2739,8 @@ cuadrarTramos();
 numerarTramos();
 // postes guardados antes con cruceta o bajante: reciben su ID al abrir
 vivos(datos.elementos).forEach((e) => { if (e.tipo === "poste" && e.encuesta && e.encuesta.obra !== "proyectado") numerarAccesorios(e.encuesta); });
+// postes de alumbrado guardados antes del 48.1 con maniobra: nunca la llevan
+vivos(datos.elementos).forEach(({ encuesta: r }) => { if (r?.bloque === "PT_AP" && r.maniobra !== "No") Object.assign(r, { maniobra: "No", trfCodigo: "", trfCodigoValor: "" }); });
 // iglesias guardadas antes del Prototipo 48: quedaron sin pisos y llevan 1
 vivos(datos.predios).forEach((p) => { if (p.encuesta?.bloque === "Predio_Iglesia" && !p.encuesta.pisos) p.encuesta.pisos = "1"; });
 guardar();
