@@ -174,7 +174,8 @@
     <h4>Otros</h4>
     <button id="btnCambiar" class="sec">Cambiar clave</button>
     <button id="btnBorrar" class="peligro">Borrar todo (solo para pruebas)</button>
-    <div class="nota">Prototipo 45</div>
+    <div class="nota">Calles y ubicación: © colaboradores de <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></div>
+    <div class="nota">Prototipo 47.1</div>
   </div>
 </div>
 
@@ -325,6 +326,12 @@ const PASOS_ATRAS = 10;
 // Aún no hay inicio de sesión: el usuario es un marcador hasta que existan los técnicos.
 const tocar = (x, accion) => { if (x) x.toques = [...(x.toques || []), { t: Date.now(), usuario: "técnico de este celular", accion }]; };
 const guardar = () => localStorage.setItem("mapa2Datos", JSON.stringify(datos));
+// Vuelve a una copia anterior de los datos, pero el contador de ID nunca retrocede: un ID-ESURVEY no se usa dos veces
+function restaurar(copia) {
+  const tope = +datos.contadorId || 0;
+  datos = JSON.parse(copia);
+  datos.contadorId = Math.max(+datos.contadorId || 0, tope);
+}
 const vivos = (lista) => lista.filter((x) => !x.eliminado);
 const nombre = (e) => TIPOS[e.tipo].letra + e.numero;
 const elemento = (id) => datos.elementos.find((e) => e.id === id);
@@ -344,7 +351,7 @@ function viajar(desde, hacia, texto) {
   if (!desde.length) return avisar(`No hay nada para ${texto}.`);
   hacia.push(JSON.stringify(datos));
   const borradores = datos.predios.filter((x) => x.borrador && !x.encuesta);
-  datos = JSON.parse(desde.pop());
+  restaurar(desde.pop());
   borradores.forEach((b) => { const x = predio(b.id); if (x && !x.encuesta) Object.assign(x, { borrador: b.borrador, consignada: b.consignada }); });
   guardar();
   cerrarFicha();
@@ -706,10 +713,23 @@ function validar(campos, f) {
   campos.forEach((k) => { if (!String(f[k] ?? "").trim()) mal[k] = "Falta responder."; });
   return mal;
 }
+// Límites de los números: porcentajes de 0 a 100, conteos enteros sin negativos y medidas mayores que 0
+const PORCENTAJES = ["ocupacion", "bajExOcup"], DESDE_UNO = ["ductos", "bajExNum", "bajPrNum", "pisos"], MEDIDAS = ["longitud", "diametro", "altura", "carga", "bajExDiam", "bajPrDiam"];
+function limites(campos, f, mal) {
+  campos.forEach((k) => {
+    const t = String(f[k] ?? "").trim(), n = Number(t);
+    if (!t || mal[k]) return;
+    if (PORCENTAJES.includes(k)) { if (!(n >= 0 && n <= 100)) mal[k] = "Debe estar entre 0 y 100."; }
+    else if (MEDIDAS.includes(k)) { if (!(n > 0)) mal[k] = "Debe ser mayor que 0."; }
+    else if (!Number.isInteger(n) || n < (DESDE_UNO.includes(k) ? 1 : 0)) mal[k] = DESDE_UNO.includes(k) ? "Debe ser un número entero, de 1 en adelante." : "Debe ser un número entero, sin negativos.";
+  });
+  return mal;
+}
 function validarCamara(f) {
   if (!f.obra) return validar(["obra"], f);
   const proy = f.obra === "proyectado";
   const mal = validar(proy ? ["cruceVia", "propietario"] : ["cam", "dimensiones", "pacvi", "propietario", "estado", "ocupacion", "activos", "pasivos", "empalmes", "reservas", "soldada", "apertura"], f);
+  if (!proy) limites(["ocupacion", "activos", "pasivos", "empalmes", "reservas"], f, mal);
   if (!proy && f.pacvi === "Código" && !f.pacviCodigo.trim()) mal.pacviCodigo = "Escribe el código del PACVI.";
   if (f.propietario === "OTRO" && !f.propietarioOtro.trim()) mal.propietarioOtro = "Escribe el nombre del propietario.";
   return mal;
@@ -725,9 +745,9 @@ const largoCalculado = (l) => (posteACamara(...extremosDe(l)) ? BAJANTE_M : Math
 const longitudDe = (l) => Number(l.encuesta?.longitud || (CON_DATOS.includes(claseLinea(l)) ? largoCalculado(l) : largo(l.puntos))).toFixed(1);
 const entreTorres = (l) => extremosDe(l).every((p) => p.el && elemento(p.el).tipo === "torre");
 function validarTramo(f, clase) {
-  if (clase === "aerea") return validar(["tipoRed", "lineaVista"], f);
+  if (clase === "aerea") return limites(["longitud"], f, validar(["tipoRed", "lineaVista"], f));
   const campos = clase.endsWith("_p") ? ["material", "ductos", "diametro"] : ["estado", "material", "ductos", "diametro", "ocupacion"];
-  return validar(CANAL.includes(clase) ? ["obra", ...campos] : campos, f);
+  return limites(["longitud", "ductos", "diametro", ...(clase.endsWith("_p") ? [] : ["ocupacion"])], f, validar(CANAL.includes(clase) ? ["obra", ...campos] : campos, f));
 }
 // Vista previa de ETIQUETA (la arma el agente en el DXF; mismo formato del modelo, sección 4.2.9)
 function etiqueta(f, clase, l) {
@@ -904,6 +924,7 @@ function validarPredio(f, id) {
   if (f.bloque === "Predio_Parque" && !f.parque.trim()) mal.parque = "Escribe el nombre del parque.";
   if (!esPredioHHPP(f) || !f.bloque) return mal;
   if (f.zona === "interna") {
+    if (f.bloque !== "Predio_Urbanización") limites(["pisos"], f, mal);
     if (!f.permiso) mal.permiso = "Falta responder.";
     if (!f.construccion) mal.construccion = "Falta responder.";
     if (porCantidad(f) && f.sinContacto !== "Sí") {
@@ -1536,7 +1557,8 @@ let enc = null;   // {id, f, errores}
 
 function bloqueDe(f) {
   if (f.obra === "proyectado") return "PT_Proyectado";
-  const trf = f.trf === "Sí";
+  // maniobra (equipos de media o alta tensión) decide el bloque: Sí = el que termina en _TRF, No = el normal (Sergio, 29 de diciembre de 2026)
+  const trf = f.maniobra === "Sí";
   if (f.estructura === "concreto") {
     if (trf) return "PC_TRF";
     if (!f.altura || !f.carga) return null;
@@ -1549,23 +1571,56 @@ function bloqueDe(f) {
 
 // Valores que la app pone sola según el bloque; el técnico puede cambiarlos
 function precargar(f) {
-  const proy = f.obra === "proyectado", est = f.estructura, trf = f.trf === "Sí";
-  f.material = ""; f.altura = ""; f.carga = ""; f.maniobra = "No"; f.alumbrado = "";
-  if (proy) { Object.assign(f, { material: "Concreto", altura: "8", carga: "510", estado: "", ocupacion: "0", alumbrado: "No" }); return; }
+  const proy = f.obra === "proyectado", est = f.estructura;
+  f.material = ""; f.altura = ""; f.carga = ""; f.alumbrado = "";   // maniobra no se toca: la responde el técnico
+  if (proy) { f.maniobra = ""; Object.assign(f, { material: "Concreto", altura: "8", carga: "510", estado: "", ocupacion: "0", alumbrado: "No" }); return; }
   if (f.ocupacion === "0" && !f.tocoOcupacion) f.ocupacion = "";
-  if (est === "concreto") Object.assign(f, { material: "Concreto", altura: f.preAltura || "", carga: f.preCarga || "", maniobra: trf ? "Sí" : "No" });
+  if (est === "concreto") Object.assign(f, { material: "Concreto", altura: f.preAltura || "", carga: f.preCarga || "" });
   if (["madera", "metalico", "fibra"].includes(est)) {
-    Object.assign(f, { material: { madera: "Madera", metalico: "Metálico", fibra: "Fibra de vidrio" }[est], altura: "10", carga: "510", maniobra: trf ? "Sí" : "No" });
+    Object.assign(f, { material: { madera: "Madera", metalico: "Metálico", fibra: "Fibra de vidrio" }[est], altura: "10", carga: "510" });
   }
-  if (est === "doble") Object.assign(f, { material: "Concreto", altura: "10", carga: "750", maniobra: "Sí" });
+  if (est === "doble") Object.assign(f, { material: "Concreto", altura: "10", carga: "750" });
   if (est === "alumbrado") Object.assign(f, { material: "Concreto", altura: "8", carga: "510", alumbrado: "Sí", maniobra: "No" });
 }
 
 function nuevaEncuesta() {
-  return { obra: "", estructura: "", trf: "No", material: "", altura: "", carga: "", pacvi: "", pacviCodigo: "", propietario: "", propietarioOtro: "",
-    estado: "", alumbrado: "", tipoPoste: "", maniobra: "No", trfCodigo: "", trfCodigoValor: "", ocupacion: "", continuidad: "", finRed: "",
+  return { obra: "", estructura: "", material: "", altura: "", carga: "", pacvi: "", pacviCodigo: "", propietario: "", propietarioOtro: "",
+    estado: "", alumbrado: "", tipoPoste: "", maniobra: "", trfCodigo: "", trfCodigoValor: "", ocupacion: "", continuidad: "", finRed: "",
     cruceta: "", crucetaTipo: "", bajante: "", bajanteTipo: "", bajExNum: "", bajExDiam: "", bajExOcup: "", bajPrNum: "", bajPrDiam: "", activos: "", pasivos: "", empalmes: "", reservas: "", direccion: "", dirTipo: "", dirNumero: "", dirCuad: "", dirCruce: "", dirPlaca: "", observaciones: "",
     cam: "", cruceVia: "", dimensiones: "", soldada: "", apertura: "" };
+}
+
+// Tubo bajante: una sola pregunta (No, Existente, Proyectado, Ambos). Lo más común en telecomunicaciones es 1 tubo de 2 pulgadas
+// (Sergio, 23 de diciembre de 2026): viene puesto y se puede cambiar. La ocupación se digita, solo en el existente.
+const BAJANTE_COMUN = { bajExNum: "1", bajExDiam: "2", bajPrNum: "1", bajPrDiam: "2" };
+const camposBajante = (f) => (f.bajante !== "Sí" ? [] : [...(["existente", "ambos"].includes(f.bajanteTipo) ? ["bajExNum", "bajExDiam", "bajExOcup"] : []),
+  ...(["proyectado", "ambos"].includes(f.bajanteTipo) ? ["bajPrNum", "bajPrDiam"] : [])]);
+function escogerBajante(f, cual) {
+  const actual = f.bajante === "Sí" ? f.bajanteTipo : f.bajante;
+  if (cual === actual) return Object.assign(f, { bajante: "", bajanteTipo: "" });   // tocar de nuevo lo quita, como en las demás preguntas
+  Object.assign(f, cual === "No" ? { bajante: "No", bajanteTipo: "" } : { bajante: "Sí", bajanteTipo: cual });
+  camposBajante(f).forEach((k) => { if (!String(f[k] ?? "").trim() && BAJANTE_COMUN[k]) f[k] = BAJANTE_COMUN[k]; });
+}
+
+// Lo que un poste o cámara sin encuesta hereda del anterior del mismo tipo (el último sembrado): solo «Existente» y el
+// propietario. «Proyectado» no se hereda (Sergio, 29 de diciembre de 2026). Todo se puede corregir. Lo demás lo responde siempre el técnico (Sergio, 24 de diciembre de 2026).
+function heredar(e, f) {
+  const antes = vivos(datos.elementos).filter((x) => x.tipo === e.tipo && x.id !== e.id && x.encuesta).sort((a, b) => (b.t || 0) - (a.t || 0))[0]?.encuesta;
+  if (antes) Object.assign(f, { obra: antes.obra === "existente" ? "existente" : "", propietario: antes.propietario || "", propietarioOtro: antes.propietarioOtro || "" });
+  if (e.tipo === "poste") f.tipoPoste = "Mixto";
+}
+// MATERIAL_DEL_POSTE se escoge de una lista. El bloque de AutoCAD sale del material, así que en los postes sencillos
+// cambiar el material cambia también el tipo de poste. En PH y PT_AP solo cambia el dato: el bloque es el mismo.
+const MATERIALES = { concreto: "Concreto", madera: "Madera", metalico: "Metálico", fibra: "Fibra de vidrio" };
+function escogerMaterial(f, material) {
+  const tipo = Object.keys(MATERIALES).find((k) => MATERIALES[k] === material);
+  if (!tipo || !MATERIALES[f.estructura]) { f.material = material; return; }
+  const { alumbrado } = f, altura = f.altura || "10", carga = f.carga || "510";
+  const vale = tipo === "concreto" && (CARGAS[altura] || []).includes(+carga);
+  Object.assign(f, { estructura: tipo, estructuraSel: tipo === "concreto" ? (vale ? `concreto|${altura}|${carga}` : "concreto|10|510") : tipo,
+    preAltura: vale ? altura : "10", preCarga: vale ? carga : "510" });
+  precargar(f);
+  f.alumbrado = alumbrado;   // lo que ya respondió el técnico no se pierde
 }
 
 function validarPoste(f) {
@@ -1578,7 +1633,6 @@ function validarPoste(f) {
     return mal;
   }
   pide("estructura");
-  if (f.estructura && !["alumbrado"].includes(f.estructura) && !proy) pide("trf");
   if (bloqueDe(f) === "NO_EXISTE") mal.carga = "Esa altura y carga no existen en los bloques.";
   ["material", "altura", "carga"].forEach((k) => pide(k));
   pide("pacvi"); if (f.pacvi === "Código") pide("pacviCodigo", "Escribe el código del PACVI.");
@@ -1589,12 +1643,11 @@ function validarPoste(f) {
   pide("ocupacion");
   pide("continuidad"); pide("finRed"); pide("cruceta"); if (f.cruceta === "Sí") pide("crucetaTipo");
   pide("bajante");
-  if (f.bajante === "Sí") {
-    pide("bajanteTipo");
-    if (["existente", "ambos"].includes(f.bajanteTipo)) ["bajExNum", "bajExDiam", "bajExOcup"].forEach((k) => pide(k));
-    if (["proyectado", "ambos"].includes(f.bajanteTipo)) ["bajPrNum", "bajPrDiam"].forEach((k) => pide(k));
-  }
+  if (f.bajante === "Sí" && !f.bajanteTipo) mal.bajante = "¿Existente, proyectado o ambos?";
+  const baj = camposBajante(f);
+  baj.forEach((k) => pide(k));
   ["activos", "pasivos", "empalmes", "reservas"].forEach((k) => pide(k));
+  limites(["altura", "carga", "ocupacion", ...baj, "activos", "pasivos", "empalmes", "reservas"], f, mal);
   return mal;
 }
 
@@ -1602,6 +1655,9 @@ function abrirEncuesta(e, nuevo) {
   enc = { kind: e.tipo === "camara" ? "camara" : "poste", id: e.id, f: { ...nuevaEncuesta(), ...(e.encuesta || {}) }, mal: {}, buscar: "", nuevo: !!nuevo };
   const g = enc.f;
   const e0 = elemento(e.id);
+  if (!e.encuesta) heredar(e0, g);
+  // encuestas de antes del 47.1: traían «¿Con transformador?» aparte. Si no coincide con maniobra, se vuelve a preguntar maniobra
+  if (g.trf !== undefined) { if (e.tipo === "poste" && g.obra === "existente" && g.trf !== g.maniobra) g.maniobra = ""; delete g.trf; }
   if (!g.estructuraSel && g.estructura) g.estructuraSel = g.estructura === "concreto" && g.altura && g.carga ? `concreto|${g.altura}|${g.carga}` : g.estructura;
   if (g.estructura === "concreto") { g.preAltura = g.preAltura || g.altura; g.preCarga = g.preCarga || g.carga; }
   cerrarFicha();
@@ -1632,13 +1688,14 @@ function pintarEncuesta() {
   const coincide = PROPIETARIOS.filter(([n, w]) => !filtro || normal(n + " " + w).includes(filtro)).slice(0, 8);
 
   let h = "";
-  if (Object.keys(mal).length) h += `<div class="errores"><b>Faltan ${Object.keys(mal).length} respuestas.</b> Están marcadas en rojo.</div>`;
+  if (Object.keys(mal).length) h += `<div class="errores"><b>Falta o hay que corregir: ${Object.keys(mal).length}.</b> Está marcado en rojo.</div>`;
   const htmlPropietario = () => { let h = "";
   h += `<div class="sec-t">Propietario</div>`;
-  h += `<div class="campo${err("propietario")}"><label>PROPIETARIO <span class="tag">escribe y la lista se cierra</span></label>` +
-    `<input type="text" id="busca" placeholder="${f.propietario || "Buscar…"}" value="${enc.buscar.replace(/"/g, "&quot;")}">` +
-    (f.propietario ? `<div class="nota">Escogido: <b>${f.propietario}</b></div>` : "") +
-    `<div class="lista-prop">${filtro ? coincide.map(([n, w]) => `<button data-prop="${n}">${n}${w ? ` <span class="tag">${w}</span>` : ""}</button>`).join("") : ""}</div>${msg("propietario")}</div>`;
+  // una sola casilla: muestra el propietario escogido (o heredado) y ahí mismo se busca otro
+  h += `<div class="campo${err("propietario")}"><label>PROPIETARIO <span class="tag">toca la casilla y escribe para cambiarlo</span></label>` +
+    `<input type="text" id="busca" autocomplete="off" placeholder="Buscar…" value="${escHtml(enc.buscar || f.propietario)}">` +
+    `<div class="lista-prop">${filtro ? (coincide.length ? coincide : [["OTRO", "no está en la lista"]]).map(([n, w]) => `<button data-prop="${n}">${n}${w ? ` <span class="tag">${w}</span>` : ""}</button>`).join("") : ""}</div>` +
+    `${mal.propietario ? '<div class="nota" style="color:#b71c1c">Escoge el propietario de la lista.</div>' : ""}</div>`;
   if (f.propietario === "OTRO") h += campo("propietarioOtro", "Nombre del propietario", "");
 
   return h; };
@@ -1733,8 +1790,8 @@ function pintarEncuesta() {
   const htmlTramo = () => {
     const l = lineaDe(enc.id), clase = claseTramo(f, l), p = clase.endsWith("_p");
     let c = "";
-    c += `<div class="sec-t">Tramo</div><div class="campo"><label>LONGITUD (m) <span class="tag">calculada; corrígela si mides otra</span></label>` +
-      `<input type="number" inputmode="decimal" data-t="longitud" class="pre" value="${f.longitud || largoCalculado(l)}"></div>`;
+    c += `<div class="sec-t">Tramo</div><div class="campo${err("longitud")}"><label>LONGITUD (m) <span class="tag">calculada; corrígela si mides otra</span></label>` +
+      `<input type="number" inputmode="decimal" data-t="longitud" class="pre" value="${f.longitud || largoCalculado(l)}">${msg("longitud")}</div>`;
     if (clase === "aerea") {
       const redes = (entreTorres(l) ? ["AT"] : []).concat(["MT", "BT", "LT"]);
       c += `<div class="campo${err("tipoRed")}"><label>TIPO_DE_RED <span class="tag">una o varias</span></label><div class="opc">` +
@@ -1762,7 +1819,6 @@ function pintarEncuesta() {
     h += `<div class="campo${err("estructura")}"><label>Tipo de poste <span class="tag">llena material, altura y carga</span></label><select id="selEstructura"><option value="">Escoge…</option>` +
       '<optgroup label="Concreto">' + [8, 10, 12, 14].flatMap((a) => CARGAS[a].map((c) => o(`concreto|${a}|${c}`, `Concreto ${a} m · ${c} kgf`))).join("") + "</optgroup>" +
       ["madera", "metalico", "fibra", "doble", "alumbrado"].map((k) => o(k, ESTRUCTURAS[k])).join("") + `</select>${msg("estructura")}</div>`;
-    if (f.estructura && f.estructura !== "alumbrado") h += opc("trf", si, "", { titulo: "¿Con transformador?" });
   } else h += `<div class="nota">Poste proyectado: bloque PT_Proyectado, sin estado y con ocupación 0.</div>`;
   h += `<div class="bloque">Bloque que usará el agente: <b>${bloque === "NO_EXISTE" ? "⚠ no existe esa combinación" : bloque || "—"}</b></div>`;
 
@@ -1771,28 +1827,35 @@ function pintarEncuesta() {
   if (!proy) h += codigoONV("pacvi", "pacviCodigo", "PACVI");
   h += htmlPropietario();
   if (!proy) {
-    const seEscribe = f.estructura === "concreto" && f.trf !== "Sí";
-    h += campo("material", "MATERIAL_DEL_POSTE", "precargado", "text", true);
+    const seEscribe = f.estructura === "concreto" && f.maniobra !== "Sí";
+    const mats = Object.values(MATERIALES);
+    if (f.material && !mats.includes(f.material)) mats.push(f.material);   // encuestas viejas con el material escrito a mano
+    h += `<div class="campo${err("material")}"><label>MATERIAL_DEL_POSTE <span class="tag">precargado</span></label><select id="selMaterial"><option value="">Escoge…</option>` +
+      mats.map((m) => `<option value="${escHtml(m)}"${f.material === m ? " selected" : ""}>${escHtml(m)}</option>`).join("") + `</select>${msg("material")}</div>`;
     h += opc("estado", [["Bueno"], ["Malo"]], "", { titulo: "ESTADO" }) + (f.estado === "Malo" ? '<div class="nota">Con «Malo» la app insertará una nota de estado en el dibujo.</div>' : "");
     h += campo("altura", "ALTURA_(M)", seEscribe ? "se escribe: define el bloque" : "precargado", "number", true);
     h += campo("carga", "CARGA_(KGF)", seEscribe ? "510, 750, 1050 o 1350" : "precargado", "number", true);
     h += opc("alumbrado", si, "precargado Sí en alumbrado", { titulo: "ALUMBRADO_PÚBLICO" });
     h += opc("tipoPoste", [["Eléctrico"], ["Mixto"], ["Telemático"]], "", { titulo: "TIPO_DE_POSTE" });
-    h += opc("maniobra", si, "precargado", { titulo: "POSTE_CON_MANIOBRA" });
+    h += opc("maniobra", si, f.estructura === "alumbrado" ? "precargado" : "equipos de media o alta tensión · define el bloque", { titulo: "POSTE_CON_MANIOBRA" });
     if (f.maniobra === "Sí") h += codigoONV("trfCodigo", "trfCodigoValor", "CÓDIGO_TRANSFORMADOR");
     h += campo("ocupacion", "PORCENTAJE_DE_OCUPACIÓN", "número", "number");
     h += opc("continuidad", si, "", { titulo: "CONTINUIDAD_ELÉCTRICA" });
     h += opc("finRed", si, "", { titulo: "POSTE_FIN_DE_RED" });
     h += opc("cruceta", si, "", { titulo: "CRUCETA" });
     if (f.cruceta === "Sí") h += opc("crucetaTipo", [["existente", "Solo existente"], ["proyectada", "Solo proyectada"], ["ambas", "Existente y proyectada"]], "", { titulo: "¿Qué cruceta?" });
-    h += opc("bajante", si, "", { titulo: "TUBO_BAJANTE" });
-    if (f.bajante === "Sí") {
-      h += opc("bajanteTipo", [["existente", "Solo existente"], ["proyectado", "Solo proyectado"], ["ambos", "Existente y proyectado"]], "", { titulo: "¿Qué bajante?" });
-      if (["existente", "ambos"].includes(f.bajanteTipo)) h += campo("bajExNum", "Bajante existente · NÚMERO_DE_BAJANTES", "número", "number") +
-        campo("bajExDiam", "Bajante existente · DIÁMETRO", "en pulgadas", "number") + campo("bajExOcup", "Bajante existente · PORCENTAJE_DE_OCUPACIÓN", "número", "number");
-      if (["proyectado", "ambos"].includes(f.bajanteTipo)) h += campo("bajPrNum", "Bajante proyectado · NÚMERO_DE_BAJANTES", "número", "number") +
-        campo("bajPrDiam", "Bajante proyectado · DIÁMETRO", "en pulgadas; ocupación 0", "number");
-    }
+    const actualBaj = f.bajante === "Sí" ? f.bajanteTipo : f.bajante, baj = camposBajante(f);
+    h += `<div class="campo${err("bajante")}"><label>TUBO_BAJANTE</label><div class="opc">` + [["No", "No"], ["existente", "Existente"], ["proyectado", "Proyectado"], ["ambos", "Ambos"]]
+      .map(([v, t]) => `<button data-baj="${v}" class="${actualBaj && actualBaj === v ? "on" : ""}">${t}</button>`).join("") + `</div>${msg("bajante")}</div>`;
+    // cantidad y diámetro van en una línea; «cambiar» (o un error) abre los cuadros
+    const tubo = (n, d, titulo) => {
+      if (!baj.includes(n)) return "";
+      if (enc.editaBaj || mal[n] || mal[d] || !f[n] || !f[d]) return campo(n, `${titulo} · NÚMERO_DE_BAJANTES`, "número", "number") + campo(d, `${titulo} · DIÁMETRO`, "en pulgadas", "number");
+      return `<div class="bloque" data-editabaj style="cursor:pointer">${titulo}: <b>${escHtml(f[n])} ${+f[n] === 1 ? "tubo" : "tubos"} de ${escHtml(f[d])}″</b> · <u>cambiar</u></div>`;
+    };
+    h += tubo("bajExNum", "bajExDiam", "Bajante existente");
+    if (baj.includes("bajExOcup")) h += campo("bajExOcup", "Bajante existente · PORCENTAJE_DE_OCUPACIÓN", "número", "number");
+    h += tubo("bajPrNum", "bajPrDiam", "Bajante proyectado");
     h += campo("activos", "ELEMENTOS_ACTIVOS", "número", "number") + campo("pasivos", "ELEMENTOS_PASIVOS", "número", "number") +
       campo("empalmes", "NÚMERO_DE_EMPALMES", "número", "number") + campo("reservas", "RESERVAS", "número", "number");
   }
@@ -1806,7 +1869,7 @@ function pintarEncuesta() {
   const cuerpo = $("encBody");
   cuerpo.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => {
     f[b.dataset.k] = f[b.dataset.k] === b.dataset.v ? "" : b.dataset.v;
-    if (enc.kind === "poste" && ["obra", "trf"].includes(b.dataset.k)) precargar(f);
+    if (enc.kind === "poste" && b.dataset.k === "obra") precargar(f);
     if (enc.kind === "camara" && ["obra", "cruceVia"].includes(b.dataset.k)) precargarCamara(f);
     if (enc.kind === "predio") {
       if (b.dataset.k === "zona") { if (!BLOQUES_ZONA[f.zona]?.includes(f.bloque)) f.bloque = ""; }
@@ -1816,6 +1879,8 @@ function pintarEncuesta() {
     pintarEncuesta();
   }));
   cuerpo.querySelectorAll("[data-t]").forEach((i) => (i.oninput = () => { f[i.dataset.t] = i.value; delete mal[i.dataset.t]; if (i.dataset.t === "ocupacion") f.tocoOcupacion = true; if (enc.kind === "predio" && $("resumenHHPP")) $("resumenHHPP").innerHTML = resumenHHPP(f); if (["altura", "carga"].includes(i.dataset.t)) $("encBody").querySelector(".bloque b").textContent = bloqueDe(f) === "NO_EXISTE" ? "⚠ no existe esa combinación" : bloqueDe(f) || "—"; }));
+  cuerpo.querySelectorAll("[data-baj]").forEach((b) => (b.onclick = () => { escogerBajante(f, b.dataset.baj); ["bajante", ...Object.keys(BAJANTE_COMUN), "bajExOcup"].forEach((k) => delete mal[k]); pintarEncuesta(); }));
+  cuerpo.querySelectorAll("[data-editabaj]").forEach((b) => (b.onclick = () => { enc.editaBaj = true; pintarEncuesta(); }));
   if ($("btnDictar")) $("btnDictar").onclick = dictar;
   if (enc.kind === "linea") cuerpo.querySelectorAll("[data-t]").forEach((i) => i.addEventListener("input", () => {
     const l = lineaDe(enc.id);
@@ -1855,14 +1920,26 @@ function pintarEncuesta() {
   const sel = $("selEstructura");
   if (sel) sel.onchange = () => {
     const [base, a, c] = sel.value.split("|");
+    if (f.estructura === "alumbrado") f.maniobra = "";   // el «No» lo había puesto la app: se vuelve a preguntar
     Object.assign(f, { estructura: base, estructuraSel: sel.value, preAltura: a || "", preCarga: c || "" });
     delete mal.estructura;
     precargar(f);
     pintarEncuesta();
   };
+  const selMat = $("selMaterial");
+  if (selMat) selMat.onchange = () => { escogerMaterial(f, selMat.value); ["material", "altura", "carga", "estructura"].forEach((k) => delete mal[k]); pintarEncuesta(); };
   const busca = $("busca");
   if (busca) {
-    busca.oninput = () => { enc.buscar = busca.value; pintarEncuesta(); const b = $("busca"); b.focus(); b.setSelectionRange(b.value.length, b.value.length); };
+    // al tocar la casilla se vacía para escribir (el escogido queda en gris); si no se escribe nada, vuelve a salir.
+    // Al escribir se suelta el anterior: así nunca se ve un propietario y se guarda otro.
+    busca.onfocus = () => { if (!enc.buscar && f.propietario) { busca.placeholder = f.propietario; busca.value = ""; } };
+    busca.onblur = () => { if (enc?.f !== f || enc.buscar) return; f.propietario = f.propietario || enc.propAntes || ""; busca.value = f.propietario; };
+    busca.oninput = () => {
+      if (f.propietario) enc.propAntes = f.propietario;   // si borra todo lo escrito, al salir de la casilla vuelve este
+      enc.buscar = busca.value;
+      f.propietario = PROPIETARIOS.find(([n]) => normal(n) === normal(busca.value.trim()))?.[0] || "";
+      if (f.propietario) delete mal.propietario;
+      pintarEncuesta(); const b = $("busca"); b.focus(); b.setSelectionRange(b.value.length, b.value.length); };
     cuerpo.querySelectorAll("[data-prop]").forEach((b) => (b.onclick = () => { f.propietario = b.dataset.prop; enc.buscar = ""; delete mal.propietario; pintarEncuesta(); }));
   }
 }
@@ -1928,6 +2005,11 @@ function guardarEncuesta() {
   if (kind === "linea") return guardarTramo();
   let respuestas = { ...enc.f, bloque: kind === "camara" ? bloqueCamara(enc.f) : bloqueDe(enc.f), t: Date.now() };
   ["tocoOcupacion", "preAltura", "preCarga"].forEach((k) => delete respuestas[k]);
+  // no se guarda lo que ya no se ve: datos de un bajante que se cambió, ni el nombre de «OTRO» si el propietario es de la lista
+  const visibles = camposBajante(respuestas);
+  if (kind === "poste") [...Object.keys(BAJANTE_COMUN), "bajExOcup"].forEach((k) => { if (!visibles.includes(k)) respuestas[k] = ""; });
+  if (respuestas.propietario !== "OTRO") respuestas.propietarioOtro = "";
+  if (respuestas.maniobra !== "Sí") Object.assign(respuestas, { trfCodigo: "", trfCodigoValor: "" });
   respuestas.direccion = armarDireccion(respuestas) || respuestas.direccion;
   if (kind === "camara" && respuestas.obra === "proyectado") {
     const { obra, bloque, t, cruceVia, dimensiones, ocupacion, propietario, propietarioOtro, direccion, dirTipo, dirNumero, dirCuad, dirCruce, dirPlaca, observaciones } = respuestas;
@@ -1994,7 +2076,7 @@ $("encCancelar").onclick = () => {
   enc = null;
   if (nuevo && pasado.length) {
     // sin encuesta no queda poste: se vuelve al estado de antes de sembrarlo
-    datos = JSON.parse(pasado.pop());
+    restaurar(pasado.pop());
     guardar();
     redibujar();
     if (kind === "linea" && modo === "linea") { trazo = [inicioTramo]; pintarTrazo(); pintarBarra(); }
@@ -2217,7 +2299,7 @@ function guardarContorno() {
     if (pasado.length > PASOS_ATRAS) pasado.shift();
     futuro.length = 0;
     guardar();
-  } else datos = JSON.parse(antes);   // casi no se movió: se deja tal cual estaba
+  } else restaurar(antes);   // casi no se movió: se deja tal cual estaba
   contorno = null;
   salirModo();
   if (volverA) entrarModo(volverA);
@@ -2458,11 +2540,11 @@ function reiniciarTrazo() {
 
 function salirModo() {
   if (movimiento) {
-    datos = JSON.parse(movimiento.antes);
+    restaurar(movimiento.antes);
     movimiento = null;
   }
   if (contorno) {   // se cancela: el contorno vuelve a como estaba
-    datos = JSON.parse(contorno.antes);
+    restaurar(contorno.antes);
     contorno = null;
   }
   modo = null;
@@ -2787,7 +2869,7 @@ $("btnBorrar").onclick = () => {
   if (!mapa || !confirm("¿Borrar TODOS los elementos, predios y líneas de esta prueba?")) return;
   cerrarMenu();
   if (modo) salirModo();
-  cambiar(() => { datos = { elementos: [], lineas: [], predios: [] }; });
+  cambiar(() => { datos = { elementos: [], lineas: [], predios: [], contadorId: +datos.contadorId || 0 }; });
   avisar("Se borró todo. Con ↶ lo recuperas.");
 };
 $("btnGuardar").onclick = () => (modo === "mover" ? guardarPosicion() : modo === "contorno" ? guardarContorno() : guardarTrazo());
